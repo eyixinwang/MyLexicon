@@ -1,14 +1,20 @@
-export const DEFAULT_SERVICE = 'https://eyixinwang.github.io/MyLexicon/'
+export const DEFAULT_SERVICE = 'http://127.0.0.1:5173/'
 
 export function serviceAddress(value) {
   const url = new URL(value)
-  const local = url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname)
-  const hosted = url.origin === 'https://eyixinwang.github.io' && url.pathname === '/MyLexicon/'
-  if ((!local && !hosted) || url.username || url.password || url.search || url.hash)
-    throw new Error(
-      'Use https://eyixinwang.github.io/MyLexicon/ or your local MyLexicon server address.',
-    )
-  if (local && url.pathname !== '/') throw new Error('The local service address must end with /.')
+  const local =
+    new URL(DEFAULT_SERVICE).protocol === 'http:' &&
+    url.protocol === 'http:' &&
+    ['127.0.0.1', 'localhost'].includes(url.hostname)
+  if (
+    (!local && url.href !== DEFAULT_SERVICE) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    url.pathname !== '/'
+  )
+    throw new Error('Use the MyLexicon address configured for this extension.')
   return url.href
 }
 

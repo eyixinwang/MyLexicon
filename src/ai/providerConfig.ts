@@ -1,12 +1,19 @@
-import { DEFAULT_GEMINI_MODEL } from './models'
-
 export const providers = {
   gemini: {
     label: 'Google Gemini',
     host: 'generativelanguage.googleapis.com',
     pricing: 'https://ai.google.dev/gemini-api/docs/pricing',
   },
-  openai: { label: 'OpenAI', host: 'api.openai.com', pricing: 'https://openai.com/api/pricing/' },
+  chatgpt: {
+    label: 'ChatGPT subscription',
+    host: 'api.openai.com',
+    pricing: 'https://chatgpt.com/settings/usage',
+  },
+  openai: {
+    label: 'OpenAI API',
+    host: 'api.openai.com',
+    pricing: 'https://openai.com/api/pricing/',
+  },
   deepseek: {
     label: 'DeepSeek',
     host: 'api.deepseek.com',
@@ -26,9 +33,9 @@ export interface AIProfile {
   model: string
 }
 export const initialProfile: AIProfile = {
-  provider: 'gemini',
+  provider: 'chatgpt',
   key: '',
-  model: DEFAULT_GEMINI_MODEL,
+  model: '',
 }
 export const isProvider = (value: unknown): value is Provider =>
   typeof value === 'string' && Object.hasOwn(providers, value)

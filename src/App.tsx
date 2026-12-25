@@ -28,14 +28,12 @@ import {
 import { filterLibraryEntries, type UsageFilter } from './domain/search'
 import { entryVersions, normalizeSentenceVersions, versionTextKey } from './domain/sentenceVersions'
 import { resolveQuery } from './ai/lookup'
-import { isDue, nextDueAt } from './domain/review'
+import { isDue } from './domain/review'
 import { parseOperations } from './domain/validation'
 import {
   addImportedOperations,
   addLocalOperation,
   addLocalOperationOnce,
-  bindSubject,
-  getBoundSubject,
   getDeviceId,
   readAIProfile,
   getLastSyncedAt,
@@ -44,15 +42,15 @@ import {
   repairSentenceVersions,
   subscribeToChanges,
 } from './data/storage'
-import { connectGoogle, prepareGoogle, type GoogleConnection } from './google/auth'
-import { syncDrive } from './google/drive'
-import { canConnect, lookupAI } from './ai/providerClient'
+import { localPreview, type Account } from './data/api'
+import { syncLibrary } from './data/sync'
+import { AccountGate } from './components/AccountGate'
+import { canConnect, connectionHint, lookupAI } from './ai/providerClient'
 import { initialProfile, providers } from './ai/providerConfig'
 import { createCaptureService } from './capture/service'
 import { listenForCapture } from './capture/bridge'
 import { Revisit } from './components/Revisit'
 
-const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || ''
 type Page = 'lookup' | 'library' | 'revisit' | 'review' | 'settings'
 type EditorState = { entry?: EntryView; initialText?: string } | null
 
@@ -185,7 +183,9 @@ export function EntryCard({
       )}
       {entry.data.source && (
         <details className="entry-source">
-          <summary>AI generated · {providers[entry.data.source.provider].label}</summary>
+          <summary>
+            AI generated · {providers[entry.data.source.plan ?? entry.data.source.provider].label}
+          </summary>
           <p>Original query: {entry.data.source.query}</p>
           <p>
             {entry.data.source.model} · {dateLabel(entry.data.source.generatedAt)}
@@ -221,16 +221,20 @@ export function EntryCard({
 }
 
 export default function App() {
+  return (
+    <AccountGate>
+      {(account, logout) => <Workspace key={account.subject} account={account} logout={logout} />}
+    </AccountGate>
+  )
+}
+
+function Workspace({ account, logout }: { account: Account; logout: () => Promise<void> }) {
   const [page, setPage] = useState<Page>(() =>
     new URLSearchParams(window.location.search).get('view') === 'revisit' ? 'revisit' : 'lookup',
   )
   const [operations, setOperations] = useState<Awaited<ReturnType<typeof getOperations>>>([])
   const [ready, setReady] = useState(false)
   const [deviceId, setDeviceId] = useState('')
-  const [boundSubject, setBoundSubject] = useState<string>()
-  const [locked, setLocked] = useState(false)
-  const [connection, setConnection] = useState<GoogleConnection | null>(null)
-  const [connecting, setConnecting] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [lastSynced, setLastSynced] = useState<string>()
   const [pendingCount, setPendingCount] = useState(0)
@@ -247,9 +251,10 @@ export default function App() {
   const fileInput = useRef<HTMLInputElement>(null)
   const syncBusy = useRef(false)
   const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const connectionRef = useRef<GoogleConnection | null>(null)
-  const captureState = useRef({ ready, locked, deviceId })
-  captureState.current = { ready, locked, deviceId }
+  const syncAgain = useRef(false)
+  const lifetime = useRef(new AbortController())
+  const captureState = useRef({ ready, locked: false, deviceId })
+  captureState.current = { ready, locked: false, deviceId }
   const captureChanged = useRef<() => Promise<void>>(async () => {})
   const afterSentenceRepair = useRef<() => void>(() => {})
 
@@ -272,13 +277,13 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (CLIENT_ID) void prepareGoogle().catch(() => undefined)
-    Promise.all([getDeviceId(), getBoundSubject(), readAIProfile(), refresh()])
-      .then(([device, subject, settings]) => {
+    const controller = new AbortController()
+    lifetime.current = controller
+    Promise.all([getDeviceId(), readAIProfile(), refresh()])
+      .then(([device, settings]) => {
+        if (controller.signal.aborted) return
         setDeviceId(device)
-        setBoundSubject(subject)
         setProfile(settings)
-        setLocked(!!subject)
         setReady(true)
       })
       .catch((reason) => {
@@ -286,6 +291,7 @@ export default function App() {
         setReady(true)
       })
     return () => {
+      controller.abort()
       if (syncTimer.current) clearTimeout(syncTimer.current)
     }
   }, [refresh])
@@ -311,31 +317,44 @@ export default function App() {
   const currentReview = due[reviewIndex % Math.max(1, due.length)]
 
   const runSync = useCallback(
-    async (target: GoogleConnection) => {
-      if (syncBusy.current) return
+    async (manual = false) => {
+      const { signal } = lifetime.current
+      if (localPreview || signal.aborted) return
+      if (!navigator.onLine) {
+        if (manual) setError('You are offline. Changes will sync when you reconnect.')
+        return
+      }
+      if (syncBusy.current) {
+        syncAgain.current = true
+        return
+      }
       syncBusy.current = true
       setSyncing(true)
-      setError('')
       try {
-        await syncDrive(target)
-        await refresh()
-        setMessage('Your library is up to date on Google Drive.')
+        do {
+          syncAgain.current = false
+          await syncLibrary(account.subject, signal)
+          if (signal.aborted) return
+          await refresh()
+        } while (syncAgain.current)
+        if (manual) {
+          setMessage('Your library is up to date.')
+          setError('')
+        }
       } catch (reason) {
-        setError(errorText(reason))
-        await refresh()
+        if (!signal.aborted) setError(errorText(reason))
       } finally {
         setSyncing(false)
         syncBusy.current = false
       }
     },
-    [refresh],
+    [refresh, account.subject],
   )
 
   function queueSync() {
+    if (localPreview) return
     if (syncTimer.current) clearTimeout(syncTimer.current)
-    syncTimer.current = setTimeout(() => {
-      if (connectionRef.current) void runSync(connectionRef.current)
-    }, 1200)
+    syncTimer.current = setTimeout(() => void runSync(), 800)
   }
   afterSentenceRepair.current = queueSync
 
@@ -349,8 +368,7 @@ export default function App() {
       operations: getOperations,
       generate: async (input, signal) => {
         const settings = await readAIProfile()
-        if (!canConnect(settings))
-          throw new Error('Add your provider API key in MyLexicon Settings first.')
+        if (!canConnect(settings)) throw new Error(connectionHint(settings))
         if (!navigator.onLine)
           throw new Error('You are offline. This contextual explanation needs an AI connection.')
         return lookupAI(input.text, settings, signal, { context: input.context })
@@ -374,21 +392,20 @@ export default function App() {
   )
 
   useEffect(() => {
-    const onOnline = () => {
-      if (connectionRef.current) void runSync(connectionRef.current)
+    if (!ready || localPreview) return
+    const sync = () => {
+      if (document.visibilityState === 'visible') void runSync()
     }
-    const onVisible = () => {
-      if (document.visibilityState !== 'visible') return
-      if (connectionRef.current) void runSync(connectionRef.current)
-      else void refresh().catch((reason) => setError(errorText(reason)))
-    }
-    window.addEventListener('online', onOnline)
-    document.addEventListener('visibilitychange', onVisible)
+    void runSync()
+    window.addEventListener('online', sync)
+    document.addEventListener('visibilitychange', sync)
+    const timer = setInterval(sync, 60000)
     return () => {
-      window.removeEventListener('online', onOnline)
-      document.removeEventListener('visibilitychange', onVisible)
+      clearInterval(timer)
+      window.removeEventListener('online', sync)
+      document.removeEventListener('visibilitychange', sync)
     }
-  }, [runSync, refresh])
+  }, [ready, runSync])
 
   async function saveEntry(value: EntryData, original?: EntryView) {
     if (!deviceId) throw new Error('Device storage is not ready. Reload before saving.')
@@ -479,44 +496,17 @@ export default function App() {
     }
   }
 
-  async function connect() {
-    setConnecting(true)
-    setError('')
+  async function disconnect() {
+    if (
+      pendingCount &&
+      !window.confirm('Unsynced changes will remain on this device. Sign out anyway?')
+    )
+      return
     try {
-      const target = await connectGoogle(CLIENT_ID)
-      const existing = await getBoundSubject()
-      if (existing && existing !== target.subject) {
-        throw new Error(
-          'This device contains a library linked to another Google account. Export it before changing accounts.',
-        )
-      }
-      if (
-        !existing &&
-        operations.length &&
-        !window.confirm(
-          `Connect this device’s ${operations.length} saved changes to ${target.email}? They will sync to that Google account.`,
-        )
-      )
-        return
-      await bindSubject(target.subject)
-      setBoundSubject(target.subject)
-      connectionRef.current = target
-      setConnection(target)
-      setLocked(false)
-      await runSync(target)
+      await logout()
     } catch (reason) {
       setError(errorText(reason))
-    } finally {
-      setConnecting(false)
     }
-  }
-
-  function disconnect() {
-    connectionRef.current = null
-    setConnection(null)
-    setLocked(true)
-    if (syncTimer.current) clearTimeout(syncTimer.current)
-    setMessage('Drive disconnected. Local data remains on this device.')
   }
 
   function exportData() {
@@ -551,47 +541,6 @@ export default function App() {
   }
 
   if (!ready) return <div className="loading">Opening your lexicon…</div>
-  if (locked)
-    return (
-      <main className="lock-screen">
-        <div className="lock-card">
-          <div className="brand-mark">
-            Aa<span>.</span>
-          </div>
-          <span className="eyebrow">MYLEXICON</span>
-          <h1>Your language space</h1>
-          <p>
-            This device has a saved library. Connect its Google account to sync, or open the local
-            copy while offline.
-          </p>
-          {error && (
-            <p className="message error" role="alert">
-              {error}
-            </p>
-          )}
-          <button
-            className="button primary wide"
-            onClick={connect}
-            disabled={connecting || !CLIENT_ID}
-          >
-            {connecting ? 'Connecting…' : 'Connect Google Drive'}
-          </button>
-          <button className="button ghost wide" onClick={() => setLocked(false)}>
-            Open local copy
-          </button>
-          {!CLIENT_ID && (
-            <p className="muted small">
-              Google sync needs a public OAuth client ID in the app configuration.
-            </p>
-          )}
-          <p className="small muted">
-            Opening the local copy is convenient on a personal device. It is not password
-            protection; use your device lock to protect downloaded data.
-          </p>
-        </div>
-      </main>
-    )
-
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -631,10 +580,10 @@ export default function App() {
           ))}
         </nav>
         <div className="sidebar-foot">
-          <div className={`status-dot ${connection ? 'connected' : ''}`} />
+          <div className={'status-dot ' + (localPreview ? '' : 'connected')} />
           <div>
-            <b>{connection ? 'Drive connected' : 'Saved on this device'}</b>
-            <small>{connection ? connection.email : 'Connect in Settings to sync'}</small>
+            <b>{localPreview ? 'Local preview' : 'Private library'}</b>
+            <small>{account.email}</small>
           </div>
         </div>
       </aside>
@@ -645,11 +594,15 @@ export default function App() {
           </div>
           <div className="topbar-actions">
             <span className="small muted">
-              {pendingCount
-                ? `${pendingCount} changes to sync`
-                : connection
-                  ? 'All changes synced'
-                  : 'Local mode'}
+              {localPreview
+                ? 'Local preview'
+                : syncing
+                  ? 'Syncing…'
+                  : pendingCount
+                    ? `${pendingCount} changes to sync`
+                    : lastSynced
+                      ? 'Changes synced'
+                      : 'Waiting to sync'}
             </span>
             <div className="avatar">M</div>
           </div>
@@ -722,7 +675,7 @@ export default function App() {
                   <strong className="date-stat">
                     {lastSynced ? new Date(lastSynced).toLocaleDateString() : '—'}
                   </strong>
-                  <p>{connection ? 'with Google Drive' : 'connect to sync devices'}</p>
+                  <p>{localPreview ? 'saved on this device' : 'with your server'}</p>
                 </div>
               </section>
               {libraryEntries.length > 0 && (
@@ -948,7 +901,7 @@ export default function App() {
                 <span className="eyebrow">MAKE IT YOURS</span>
                 <h1>Settings</h1>
                 <p>
-                  Your entries live on this device first. Connect Drive to keep devices in step.
+                  {localPreview?'Preview the app with a library stored only in this browser.':'Your browser saves edits first and syncs them with your private server when online.'}
                 </p>
               </div>
               <div className="settings-grid">
@@ -970,7 +923,7 @@ export default function App() {
                   <p className="helper">
                     Unzip the download. In your browser’s Extensions page, enable Developer mode and
                     choose Load unpacked, selecting the unzipped folder. Open the extension’s
-                    Options and set this service address:
+                    Options to check the service address.
                   </p>
                   <code className="service-address">
                     {window.location.origin}
@@ -984,57 +937,40 @@ export default function App() {
                 </section>
                 <section className="settings-card">
                   <span className="eyebrow">CROSS-DEVICE</span>
-                  <h2>Google Drive</h2>
+                  <h2>Private library</h2>
                   <p>
-                    Private app storage holds your changes. Connect the same account on each device.
+                    {localPreview
+                      ? 'Local preview. Your changes stay in this browser.'
+                      : account.email}
                   </p>
-                  <div className="setting-line">
-                    <span>Status</span>
-                    <strong>
-                      {connection ? `Connected as ${connection.email}` : 'Not connected'}
-                    </strong>
-                  </div>
-                  <div className="setting-line">
-                    <span>Pending changes</span>
-                    <strong>{pendingCount}</strong>
-                  </div>
-                  <div className="setting-line">
-                    <span>Last sync</span>
-                    <strong>{dateLabel(lastSynced)}</strong>
-                  </div>
-                  <div className="button-row">
-                    {connection ? (
-                      <>
+                  {!localPreview && (
+                    <>
+                      <div className="setting-line">
+                        <span>Pending changes</span>
+                        <strong>{pendingCount}</strong>
+                      </div>
+                      <div className="setting-line">
+                        <span>Last sync</span>
+                        <strong>{dateLabel(lastSynced)}</strong>
+                      </div>
+                      <div className="button-row">
                         <button
                           className="button primary"
-                          onClick={() => void runSync(connection)}
+                          onClick={() => void runSync(true)}
                           disabled={syncing}
                         >
                           {syncing ? 'Syncing…' : 'Sync now'}
                         </button>
                         <button className="button ghost" onClick={disconnect}>
-                          Disconnect & lock
+                          Sign out
                         </button>
-                      </>
-                    ) : (
-                      <button
-                        className="button primary"
-                        onClick={connect}
-                        disabled={connecting || !CLIENT_ID}
-                      >
-                        {connecting ? 'Connecting…' : 'Connect Drive'}
-                      </button>
-                    )}
-                  </div>
-                  {!CLIENT_ID && (
-                    <p className="helper">
-                      Set VITE_GOOGLE_CLIENT_ID to enable sync. Local features work without it.
-                    </p>
+                      </div>
+                      <p className="helper">
+                        Signing out locks this browser. It keeps downloaded entries and pending
+                        changes on this device.
+                      </p>
+                    </>
                   )}
-                  <p className="helper">
-                    Google authorization may need renewal. Edits remain on this device until sync
-                    succeeds.
-                  </p>
                 </section>
                 <section className="settings-card">
                   <span className="eyebrow">OWN YOUR DATA</span>
@@ -1107,10 +1043,10 @@ export default function App() {
               <section className="privacy-note">
                 <strong>About privacy</strong>
                 <p>
-                  The website and its code are public on GitHub Pages. Your personal entries are
-                  stored on this device and, when connected, in your authorized Google Drive app
-                  storage. The local copy is not encrypted; protect shared devices with your device
-                  lock.
+                  {!localPreview&&'Your private server stores your entries, review history and saved reading context. '}
+                  This browser keeps an unencrypted local copy for offline edits. Use a trusted
+                  device and a screen lock. Only submitted lookups and captures use the selected AI
+                  provider.
                 </p>
               </section>
             </>

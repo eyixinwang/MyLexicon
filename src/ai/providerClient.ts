@@ -1,11 +1,21 @@
-import { loadGeminiModels, lookupGemini, LOCAL_GEMINI_PROXY } from './client'
-import { geminiRequest, LEXICON_SCHEMA, parseGeminiEntry, type ReadingContext } from './gemini'
+import {
+  generateGeminiEntry,
+  geminiRequest,
+  LEXICON_SCHEMA,
+  parseGeminiEntry,
+  type ReadingContext,
+} from './gemini'
 import { providers, type AIProfile } from './providerConfig'
-import { supportsContentGeneration } from './models'
+import { listGeminiModels, supportsContentGeneration } from './models'
+import { chatGPTLookup, chatGPTModels, chatGPTSession, connectMessage } from './chatgpt/client'
 
 export const canConnect = (profile: AIProfile) =>
-  !!profile.key || (profile.provider === 'gemini' && LOCAL_GEMINI_PROXY)
-type ChatProvider = Exclude<AIProfile['provider'], 'gemini'>
+  profile.provider === 'chatgpt' ? !!chatGPTSession() : !!profile.key
+export const connectionHint = (profile: AIProfile) =>
+  profile.provider === 'chatgpt'
+    ? connectMessage
+    : 'Add your provider API key in MyLexicon Settings first.'
+type ChatProvider = Exclude<AIProfile['provider'], 'gemini' | 'chatgpt'>
 const base = {
   deepseek: 'https://api.deepseek.com',
   openai: 'https://api.openai.com/v1',
@@ -51,7 +61,7 @@ async function request(
   if (!response.ok) {
     const action =
       response.status === 401
-        ? 'Replace the saved key with an active key issued by ' + label + '.'
+        ? 'Enter an active key issued by ' + label + '.'
         : response.status === 403
           ? 'Check the permissions for this provider account.'
           : response.status === 402
@@ -67,8 +77,9 @@ async function request(
 }
 
 export async function loadModels(profile: AIProfile, signal: AbortSignal): Promise<ModelOption[]> {
+  if (profile.provider === 'chatgpt') return chatGPTModels(signal)
   if (profile.provider === 'gemini')
-    return (await loadGeminiModels(profile.key, signal)).map((m) => ({
+    return (await listGeminiModels(profile.key, signal)).map((m) => ({
       name: m.name,
       description: m.description,
       selectable: supportsContentGeneration(m),
@@ -115,7 +126,8 @@ export async function lookupAI(
   reading?: ReadingContext,
 ) {
   const { provider, key, model } = profile
-  if (provider === 'gemini') return lookupGemini(query, key, signal, reading, model)
+  if (provider === 'chatgpt') return chatGPTLookup(query, model, signal, reading)
+  if (provider === 'gemini') return generateGeminiEntry(query, key, signal, reading, model)
   if (!model) throw new Error('Choose an AI model in Settings first.')
   const prompt = geminiRequest(query, reading)
   const systemInstruction = prompt.systemInstruction.parts[0].text

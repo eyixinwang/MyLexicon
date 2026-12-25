@@ -1,0 +1,362 @@
+import { request, type Server } from 'node:http'
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { generateKeyPair, SignJWT } from 'jose'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { configuration } from './identity'
+import { service } from './service'
+import { emptyEntry, newEntryOperation } from '../domain/model'
+
+const origin = 'https://words.example.org'
+const cfg = {
+  googleClient: 'test.apps.googleusercontent.com',
+  googleSecret: 'private-google-secret',
+  ownerEmail: 'owner@gmail.com',
+  origin,
+  enableChatGPT: true,
+}
+const keys = await generateKeyPair('RS256')
+const publicKey = async () => keys.publicKey
+const files = () =>
+  readdirSync(dir)
+    .map((f) => readFileSync(join(dir, f)).toString())
+    .join('')
+let dir: string, app: ReturnType<typeof service>
+async function start(enableChatGPT = true) {
+  app = service({ ...cfg, enableChatGPT }, join(dir, 'test.db'), {
+    google: publicKey,
+    openai: publicKey,
+  })
+  for (const server of [app.api, app.callback]) {
+    if (!server) continue
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', resolve)
+    })
+  }
+}
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'lexicon-server-'))
+  await start()
+})
+afterEach(async () => {
+  await app.close()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+function send(
+  path: string,
+  body: object | null = {},
+  cookie = '',
+  headers: Record<string, string> = {},
+  server: Server = app.api,
+) {
+  const addr = server.address()
+  if (!addr || typeof addr === 'string') throw Error()
+  return new Promise<{
+    status: number
+    data: any
+    cookies: string[]
+    redirect?: string
+    cache?: string
+  }>((resolve, reject) => {
+    const req = request(
+      {
+        host: '127.0.0.1',
+        port: addr.port,
+        path,
+        method: body ? 'POST' : 'GET',
+        headers: {
+          Host: new URL(origin).host,
+          Origin: origin,
+          'X-Real-IP': '192.0.2.3',
+          'X-Forwarded-Proto': 'https',
+          'Content-Type': 'application/json',
+          Cookie: cookie,
+          ...headers,
+        },
+      },
+      (res) => {
+        let raw = ''
+        res.setEncoding('utf8')
+        res.on('data', (s) => (raw += s))
+        res.on('end', () =>
+          resolve({
+            status: res.statusCode!,
+            data: raw && res.headers['content-type'] === 'application/json' ? JSON.parse(raw) : raw,
+            cookies: res.headers['set-cookie'] ?? [],
+            redirect: res.headers.location,
+            cache: res.headers['cache-control'],
+          }),
+        )
+      },
+    )
+    req.once('error', reject)
+    req.end(body ? JSON.stringify(body) : undefined)
+  })
+}
+async function attempt(change: Record<string, unknown> = {}) {
+  const result = await send('/api/auth/start')
+  expect(result.cookies[0]).toContain('Secure; HttpOnly; SameSite=Lax')
+  const login = result.cookies[0].split(';')[0]
+  const params = new URL(result.data.url).searchParams
+  expect(params.get('scope')).toBe('openid email')
+  expect(params.get('redirect_uri')).toBe(origin + '/api/auth/callback')
+  const jwt = await new SignJWT({
+    email: cfg.ownerEmail,
+    email_verified: true,
+    sub: 'owner',
+    nonce: params.get('nonce'),
+    aud: cfg.googleClient,
+    iss: 'https://accounts.google.com',
+    ...change,
+  })
+    .setIssuedAt()
+    .setProtectedHeader({ alg: 'RS256' })
+    .setExpirationTime('5m')
+    .sign(keys.privateKey)
+  const fetch = vi.fn(async (_: string, init: RequestInit) => {
+    const form = init.body as URLSearchParams
+    expect(form.get('client_secret')).toBe(cfg.googleSecret)
+    expect(createHash('sha256').update(form.get('code_verifier')!).digest('base64url')).toBe(
+      params.get('code_challenge'),
+    )
+    return Response.json({ id_token: jwt })
+  })
+  vi.stubGlobal('fetch', fetch)
+  return { login, fetch, callback: '/api/auth/callback?code=fake&state=' + params.get('state') }
+}
+async function authorize() {
+  const { login, callback } = await attempt()
+  const result = await send(callback, null, login)
+  expect(result.redirect).toBe('/')
+  expect(result.cookies[1]).toContain('__Host-mylexicon=')
+  expect(result.cookies[1]).toContain('Secure; HttpOnly; SameSite=Lax')
+  return result.cookies[1].split(';')[0]
+}
+
+it('requires explicit origin, Google configuration and owner', () => {
+  expect(() => configuration({})).toThrow()
+  const env = {
+    APP_ORIGIN: origin,
+    GOOGLE_CLIENT_ID: cfg.googleClient,
+    GOOGLE_CLIENT_SECRET: 'secret',
+    OWNER_EMAIL: cfg.ownerEmail,
+  }
+  expect(configuration(env).enableChatGPT).toBe(false)
+  for (const bad of [
+    'http://words.example.org',
+    'https://name@evil.com',
+    'https://example.org/',
+    'https://example.org/path',
+  ])
+    expect(() => configuration({ ...env, APP_ORIGIN: bad })).toThrow()
+})
+it('denies anonymous data and AI access and rejects cross-site and malformed requests', async () => {
+  for (const path of [
+    'session',
+    'sync',
+    'ai/start',
+    'ai/models',
+    'ai/lookup',
+    'ai/disconnect',
+    'logout',
+  ]) {
+    const response = await send('/api/' + path)
+    expect(response.status).toBe(401)
+    expect(response.cache).toContain('no-store')
+  }
+  const owner = await authorize()
+  const bad: Record<string, string>[] = [
+    { Host: 'evil.test' },
+    { Origin: 'https://evil.test' },
+    { 'Sec-Fetch-Site': 'cross-site' },
+    { 'X-Forwarded-Proto': 'http' },
+  ]
+  for (const headers of bad) {
+    expect((await send('/api/sync', {}, owner, headers)).status).toBe(403)
+  }
+  expect((await send('/api/sync', {}, owner, { 'Content-Type': 'text/plain' })).status).toBe(415)
+  expect((await send('/api/sync', { subject: 'foreign' }, owner)).status).toBe(403)
+  expect((await send('/api/ai/lookup', { query: 'x'.repeat(70000) }, owner)).status).toBe(413)
+  expect((await send('/api/ai/start', null, owner)).status).toBe(405)
+  expect((await send('/api/.env', {}, owner)).status).toBe(404)
+  expect((await send('/api/session', {}, owner + '; ' + owner)).status).toBe(401)
+})
+it.each([
+  { email: 'stranger@gmail.com' },
+  { email_verified: false },
+  { aud: 'other' },
+  { nonce: 'invalid' },
+  { iss: 'https://evil.test' },
+])('rejects a signed but unauthorized Google identity %o', async (change) => {
+  const { login, callback } = await attempt(change)
+  const result = await send(callback, null, login)
+  expect(result.redirect).toBe('/?signin=failed')
+  expect(result.cookies).toHaveLength(1)
+})
+it('requires browser-bound state, consumes it once and pins the verified subject', async () => {
+  const { login, fetch, callback } = await attempt()
+  expect((await send(callback, null)).redirect).toBe('/?signin=failed')
+  expect((await send(callback + 'wrong', null, login)).redirect).toBe('/?signin=failed')
+  expect(fetch).not.toHaveBeenCalled()
+  expect((await send(callback, null, login)).redirect).toBe('/')
+  expect((await send(callback, null, login)).redirect).toBe('/?signin=failed')
+  const other = await attempt({ sub: 'somebody-else' })
+  expect((await send(other.callback, null, other.login)).redirect).toBe('/?signin=failed')
+})
+it('isolates device sessions, expires them and preserves data through a restart', async () => {
+  const a = await authorize(),
+    b = await authorize()
+  const op = newEntryOperation('one', [], emptyEntry(), 'phone')
+  const batch = { subject: 'owner', cursor: '', operations: [op] }
+  expect((await send('/api/sync', batch, a)).data.operations).toEqual([op])
+  expect((await send('/api/logout', {}, a)).status).toBe(200)
+  expect((await send('/api/session', {}, a)).status).toBe(401)
+  expect((await send('/api/session', {}, b)).status).toBe(200)
+  await app.close()
+  await start()
+  expect((await send('/api/session', {}, b)).status).toBe(401)
+  const c = await authorize()
+  expect((await send('/api/sync', { ...batch, operations: [] }, c)).data.operations).toEqual([op])
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 8 * 86400000)
+  expect((await send('/api/session', {}, c)).status).toBe(401)
+  expect(files()).not.toContain(c.split('=')[1])
+})
+it('limits attempts to start login', async () => {
+  for (let i = 0; i < 30; i++) expect((await send('/api/auth/start')).status).toBe(200)
+  expect((await send('/api/auth/start')).status).toBe(429)
+})
+it('connects an owner through the separate callback, shares a renewable grant and revokes on disconnect', async () => {
+  const a = await authorize(),
+    b = await authorize()
+  const ai = (action: string, body = {}, cookie = a) => send('/api/ai/' + action, body, cookie)
+  const start = await ai('start')
+  const params = new URL(start.data.url).searchParams
+  expect(params.get('client_id')).toBe('dynamic_agent_client')
+  expect(params.get('redirect_uri')).toBe('http://127.0.0.1:1455/auth/callback')
+  expect(params.get('ext_agent_host_id')).toMatch(/^urn:uuid:/)
+  const back = '/auth/callback?code=private-code&client_id=issued&state=' + params.get('state')
+  const loop = (path: string) => send(path, null, '', { Host: '127.0.0.1:1455' }, app.callback)
+  expect((await send(back, null, a)).status).toBe(405)
+  expect((await loop(back + 'wrong')).status).toBe(400)
+  expect((await loop(back)).status).toBe(200)
+  expect((await loop(back)).status).toBe(400)
+  expect((await ai('finish', {}, b)).status).toBe(409)
+  const id = await new SignJWT({ nonce: params.get('nonce'), email: 'me@test.example' })
+    .setIssuer('https://auth.openai.com')
+    .setSubject('my-plan')
+    .setAudience('issued')
+    .setProtectedHeader({ alg: 'RS256' })
+    .setExpirationTime('5m')
+    .sign(keys.privateKey)
+  let refreshes = 0,
+    revoked = ''
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init: RequestInit) => {
+      const form = init.body as URLSearchParams
+      if (url.endsWith('/oauth/token')) {
+        const renewing = form.get('grant_type') === 'refresh_token'
+        if (renewing) {
+          refreshes++
+          expect(form.get('refresh_token')).toBe('private-refresh')
+        } else
+          expect(createHash('sha256').update(form.get('code_verifier')!).digest('base64url')).toBe(
+            params.get('code_challenge'),
+          )
+        return Response.json({
+          id_token: id,
+          access_token: renewing ? 'new-access' : 'private-access',
+          refresh_token: renewing ? 'rotated' : 'private-refresh',
+          scope: 'resource.invoke chatgpt.tokens.use.direct',
+          expires_in: 3600,
+        })
+      }
+      if (url.endsWith('/revoke')) {
+        revoked = form.get('token')!
+        return new Response('')
+      }
+      expect(init.headers).toMatchObject({ Authorization: 'Bearer new-access' })
+      if (url.endsWith('/models'))
+        return Response.json({
+          models: [
+            { slug: 'allowed', visibility: 'list' },
+            { slug: 'other', visibility: 'hide' },
+          ],
+        })
+      const body = JSON.parse(init.body as string)
+      expect(body.store).toBe(false)
+      expect(body.stream).toBe(true)
+      expect(init.body).not.toContain('private.example')
+      return new Response(
+        'data: ' +
+          JSON.stringify({
+            type: 'response.completed',
+            response: {
+              status: 'completed',
+              output: [
+                {
+                  type: 'message',
+                  content: [
+                    {
+                      type: 'output_text',
+                      text: JSON.stringify({ ...emptyEntry(), text: 'hello', meaningZh: '你好' }),
+                    },
+                  ],
+                },
+              ],
+            },
+          }) +
+          '\n\n',
+      )
+    }),
+  )
+  const result = await ai('finish')
+  expect(result.data.email).toBe('me@test.example')
+  expect(JSON.stringify(result.data)).not.toContain('private-')
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3600000)
+  const [left, right] = await Promise.all([ai('models'), ai('models', {}, b)])
+  expect(left.data).toHaveLength(1)
+  expect(right.data).toEqual(left.data)
+  expect(refreshes).toBe(1)
+  expect((await ai('lookup', { query: 'hello', model: 'other' })).status).toBe(400)
+  const answer = await ai(
+    'lookup',
+    {
+      query: 'hello',
+      model: 'allowed',
+      reading: { context: 'hello there', url: 'https://private.example' },
+    },
+    b,
+  )
+  expect(answer.data).toMatchObject({
+    text: 'hello',
+    meaningZh: '你好',
+    source: { provider: 'openai', plan: 'chatgpt' },
+  })
+  expect((await ai('disconnect')).data.revoked).toBe(true)
+  expect(revoked).toBe('rotated')
+  expect((await ai('models', {}, b)).data.disconnected).toBe(true)
+  expect((await send('/api/session', {}, b)).status).toBe(200)
+  expect(files()).not.toMatch(
+    /private-access|private-refresh|rotated|new-access|private-code|private-google-secret/,
+  )
+})
+
+it('serves the library without an AI listener or inference routes when subscription access is disabled', async () => {
+  await app.close()
+  await start(false)
+  expect(app.callback).toBeUndefined()
+  const cookie = await authorize()
+  expect((await send('/api/session', {}, cookie)).data.plan.enabled).toBe(false)
+  expect((await send('/api/ai/start', {}, cookie)).status).toBe(404)
+  expect((await send('/api/ai/lookup', {}, cookie)).status).toBe(404)
+  expect(
+    (await send('/api/sync', { subject: 'owner', cursor: '', operations: [] }, cookie)).status,
+  ).toBe(200)
+})

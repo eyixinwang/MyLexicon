@@ -1,0 +1,213 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { isIP } from 'node:net'
+import type { JWTVerifyGetKey } from 'jose'
+import { PlanError } from '../ai/chatgpt/openai'
+import { Library, RequestError } from './database'
+import { clearLogin, clearSession, Identity, type Config } from './identity'
+import { Plan } from './plan'
+
+const options = {
+  requestTimeout: 20000,
+  headersTimeout: 10000,
+  keepAliveTimeout: 5000,
+  maxHeaderSize: 16384,
+}
+
+async function read(req: IncomingMessage, maximum: number) {
+  if (req.headers['content-type'] !== 'application/json')
+    throw new RequestError(415, 'Expected JSON.')
+  const limit = () => new RequestError(413, 'Request too large.')
+  if (Number(req.headers['content-length']) > maximum) throw limit()
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length
+    if (size > maximum) throw limit()
+    chunks.push(chunk)
+  }
+  try {
+    const value = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    if (value && typeof value === 'object' && !Array.isArray(value))
+      return value as Record<string, unknown>
+  } catch {
+    /* reject below */
+  }
+  throw new RequestError(400, 'Invalid JSON.')
+}
+
+// Caddy overwrites the incoming client address. No trust in X-Forwarded-For.
+function limits() {
+  const counts = new Map<string, number>()
+  let reset = 0
+  return (key: string, max: number) => {
+    if (Date.now() >= reset) {
+      counts.clear()
+      reset = Date.now() + 60000
+    }
+    const n = (counts.get(key) ?? 0) + 1
+    if ((counts.size >= 8192 && !counts.has(key)) || n > max)
+      throw new RequestError(429, 'Too many requests. Try again in a minute.')
+    counts.set(key, n)
+  }
+}
+
+export function service(
+  cfg: Config,
+  file: string,
+  keys?: { google: JWTVerifyGetKey; openai: JWTVerifyGetKey },
+) {
+  const library = new Library(file)
+  const identity = new Identity(cfg, keys?.google)
+  const plan = cfg.enableChatGPT ? new Plan(library, keys?.openai) : undefined
+  const limit = limits()
+  const host = new URL(cfg.origin).host
+  let activeAI = 0
+  const callback =
+    plan &&
+    createServer(options, (req, res) => {
+      res.setHeader('Cache-Control', 'no-store')
+      res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
+      res.setHeader('Referrer-Policy', 'no-referrer')
+      if (
+        req.method !== 'GET' ||
+        req.headers.host !== '127.0.0.1:1455' ||
+        !req.url?.startsWith('/auth/callback?') ||
+        !plan.callback(new URLSearchParams(req.url.slice('/auth/callback?'.length)))
+      ) {
+        res.writeHead(400).end('Invalid or expired sign-in.')
+        return
+      }
+      res
+        .writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
+        .end('Return to MyLexicon to check your ChatGPT connection. You can close this window.')
+    })
+  async function route(req: IncomingMessage, res: ServerResponse) {
+    const url = req.url ?? ''
+    const path = url.split('?')[0]
+    const ip = req.headers['x-real-ip']
+    if (
+      req.headers.host !== host ||
+      req.headers['x-forwarded-proto'] !== 'https' ||
+      typeof ip !== 'string' ||
+      !isIP(ip)
+    )
+      throw new RequestError(403, 'Invalid request origin.')
+    if (path === '/api/auth/callback' && req.method === 'GET') {
+      limit('login:' + ip, 30)
+      let target = '/?signin=failed'
+      const cookies = [clearLogin]
+      try {
+        const sub = await identity.finish(req, new URL(url, cfg.origin).searchParams)
+        library.pinOwner(sub)
+        cookies.push(identity.issue(req, sub))
+        target = '/'
+      } catch {
+        /* never reflect or log callback parameters or provider errors */
+      }
+      res.writeHead(303, { Location: target, 'Set-Cookie': cookies }).end()
+      return
+    }
+    if (req.method !== 'POST' || url !== path) throw new RequestError(405, 'POST required.')
+    if (
+      req.headers.origin !== cfg.origin ||
+      (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin')
+    )
+      throw new RequestError(403, 'Invalid request origin.')
+    if (path === '/api/auth/start') {
+      limit('login:' + ip, 30)
+      await read(req, 100)
+      const result = identity.start()
+      res.setHeader('Set-Cookie', result.cookie)
+      return { url: result.url }
+    }
+    const session = identity.require(req)
+    limit('owner', 360)
+    const body = await read(req, path === '/api/sync' ? 2_000_000 : 65536)
+    if (identity.require(req) !== session) throw new RequestError(401, 'Sign in again.')
+    switch (path) {
+      case '/api/session':
+        return {
+          subject: session.subject,
+          email: cfg.ownerEmail,
+          until: session.until,
+          plan: plan?.status() ?? { enabled: false, registrations: [] },
+        }
+      case '/api/logout':
+        plan?.cancel(session)
+        identity.logout(req)
+        res.setHeader('Set-Cookie', clearSession)
+        return { ok: true }
+      case '/api/sync':
+        if (body.subject !== session.subject) throw new RequestError(403, 'Wrong library owner.')
+        return library.sync(body)
+    }
+    if (plan) {
+      switch (path) {
+        case '/api/ai/start':
+          limit('start', 6)
+          return plan.start(session, body.clientId)
+        case '/api/ai/cancel':
+          plan.cancel(session)
+          return { ok: true }
+        case '/api/ai/finish':
+          return plan.finish(session)
+        case '/api/ai/disconnect':
+          return plan.disconnect()
+        case '/api/ai/models':
+        case '/api/ai/lookup': {
+          limit('ai', 30)
+          if (activeAI >= 3) throw new RequestError(429, 'Wait for a previous lookup to finish.')
+          const controller = new AbortController()
+          res.once('close', () => controller.abort())
+          activeAI++
+          try {
+            return await plan.request(
+              path.endsWith('models') ? 'models' : 'lookup',
+              body,
+              controller.signal,
+            )
+          } finally {
+            activeAI--
+          }
+        }
+      }
+    }
+    throw new RequestError(404, 'Unavailable.')
+  }
+  const api = createServer(options, (req, res) => {
+    res.setHeader('Content-Type', 'application/json')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Cache-Control', 'private, no-store')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    void route(req, res)
+      .then((value) => {
+        if (!res.writableEnded) res.end(JSON.stringify(value))
+      })
+      .catch((error) => {
+        if (res.headersSent) return res.end()
+        // A provider 401 must not log out a valid Google session.
+        if (error instanceof PlanError) {
+          res
+            .writeHead(error.status === 401 ? 409 : error.status)
+            .end(JSON.stringify({ error: error.message, disconnected: error.status === 401 }))
+        } else if (error instanceof RequestError) {
+          res
+            .writeHead(error.status, { Connection: 'close' })
+            .end(JSON.stringify({ error: error.message }))
+        } else res.writeHead(500).end(JSON.stringify({ error: 'Request failed. Please retry.' }))
+      })
+  })
+  return {
+    api,
+    callback,
+    close: async () => {
+      for (const server of [api, callback])
+        if (server?.listening) {
+          server.close()
+          server.closeAllConnections()
+        }
+      await plan?.disconnect()
+      library.close()
+    },
+  }
+}

@@ -1,5 +1,13 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { canConnect, lookupAI } from '../ai/providerClient'
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+  type ReactNode,
+} from 'react'
+import { canConnect, connectionHint, lookupAI } from '../ai/providerClient'
+import { chatGPTStatus, subscribeChatGPT } from '../ai/chatgpt/client'
 import { providers, type AIProfile } from '../ai/providerConfig'
 import { QUERY_LIMIT } from '../ai/gemini'
 import { resolveQuery } from '../ai/lookup'
@@ -27,6 +35,7 @@ export function AIQuery({
   renderDraft,
 }: Props) {
   const [query, setQuery] = useState('')
+  const plan = useSyncExternalStore(subscribeChatGPT, chatGPTStatus)
   const [busy, setBusy] = useState(false)
   const [stage, setStage] = useState('')
   const [error, setError] = useState('')
@@ -59,8 +68,7 @@ export function AIQuery({
         await getOperations(),
         async () => {
           if (abort.signal.aborted) throw new Error('Query cancelled. Nothing was saved.')
-          if (!canConnect(profile))
-            throw new Error('Add your provider API key in Settings to look up new expressions.')
+          if (!canConnect(profile)) throw new Error(connectionHint(profile))
           if (!navigator.onLine)
             throw new Error(
               'You’re offline. Saved entries are available; reconnect to ask AI for something new.',
@@ -172,10 +180,19 @@ export function AIQuery({
           Add manually
         </button>
       </div>
+      {profile.provider === 'chatgpt' && plan.email && (
+        <p className="helper">
+          Using ChatGPT plan · {profile.model || 'Choose a model in Settings'} ·{' '}
+          <a href={providers.chatgpt.pricing} target="_blank" rel="noreferrer">
+            Manage usage
+          </a>
+        </p>
+      )}
       {!canConnect(profile) && (
         <p className="helper">
           <button className="text-button" onClick={onSettings}>
-            Connect AI in Settings →
+            {profile.provider === 'chatgpt' && plan.enabled ? 'Connect ChatGPT' : 'Set up AI'} in
+            Settings →
           </button>{' '}
           You can search saved entries now.
         </p>
@@ -200,7 +217,8 @@ export function AIQuery({
           <div className="query-result-heading" role="status">
             <strong>Review your response</strong>
             <span className="muted small">
-              {providers[draft.source?.provider ?? profile.provider].label} · Not saved
+              {providers[draft.source?.plan ?? draft.source?.provider ?? profile.provider].label} ·
+              Not saved
             </span>
           </div>
           <p className="helper query-submitted">For “{draft.source?.query ?? query.trim()}”</p>

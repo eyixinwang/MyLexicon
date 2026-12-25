@@ -17,6 +17,7 @@ export interface TranslationAlternative {
 
 export interface EntrySource {
   provider: import('../ai/providerConfig').Provider
+  plan?: 'chatgpt'
   model: string
   query: string
   generatedAt: string
@@ -34,7 +35,7 @@ export interface EntryData {
   tags: string[]
   notes: string
   practiceEnabled: boolean
-  // Optional so existing version-1 backups and Drive batches remain valid.
+  // Optional so existing version-1 backups remain valid.
   partOfSpeech?: string
   pronunciation?: string
   pronunciationUk?: string

@@ -210,6 +210,7 @@ export async function generateGeminiEntry(
   if (!key.trim()) throw new Error('Add your Gemini API key in Settings first.')
   const response = await fetch(`${GEMINI_API_BASE}/${selectedModel}:generateContent`, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key.trim() },
     body: JSON.stringify(body),
     signal,

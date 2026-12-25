@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { listGeminiModels } from './models'
 import { emptyEntry } from '../domain/model'
 import { parseOperations } from '../domain/validation'
 import {
@@ -397,5 +398,56 @@ describe('Gemini integration', () => {
     expect(value.text).toBe('got around to')
     expect(value.context).toBe(context)
     expect(value.source?.query).toBe('got around to')
+  })
+})
+
+describe('Gemini connection and model routing', () => {
+  it('uses the selected key for Gemini discovery and generation', async () => {
+    const generated = { ...emptyEntry(), text: 'hello', meaningZh: '你好' }
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            models: [
+              {
+                name: 'models/my-new-model',
+                supportedGenerationMethods: ['generateContent'],
+              },
+            ],
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: { parts: [{ text: JSON.stringify(generated) }] },
+              },
+            ],
+          }),
+        ),
+      )
+    vi.stubGlobal('fetch', request)
+    const signal = new AbortController().signal
+    await listGeminiModels('saved-key', signal)
+    const data = await generateGeminiEntry(
+      'hello',
+      'saved-key',
+      signal,
+      undefined,
+      'models/my-new-model',
+    )
+    expect(request.mock.calls[0][0]).toContain(
+      'https://generativelanguage.googleapis.com/v1beta/models?',
+    )
+    expect(request.mock.calls[1][0]).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/my-new-model:generateContent',
+    )
+    for (const [, init] of request.mock.calls)
+      expect(init.headers['x-goog-api-key']).toBe('saved-key')
+    expect(data.source?.model).toBe('models/my-new-model')
   })
 })

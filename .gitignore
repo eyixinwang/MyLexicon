@@ -1,9 +1,8 @@
 node_modules/
 dist/
 .env
-.env.local
 .env.*
-!.env.example
+server.env
 .DS_Store
 coverage/
 *.tsbuildinfo
@@ -11,4 +10,10 @@ coverage/
 backups/
 mylexicon-*.json
 public/mylexicon-capture.zip
-artifacts/capture/
+artifacts/
+.state/
+*.db*
+*.age
+*.pem
+*.key
+*.tar.gz

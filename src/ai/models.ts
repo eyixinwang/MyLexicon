@@ -71,6 +71,7 @@ export async function listGeminiModels(key: string, signal?: AbortSignal): Promi
       headers: { 'x-goog-api-key': key.trim() },
       signal,
       cache: 'no-store',
+      redirect: 'error',
     })
     if (!response.ok) {
       if (response.status === 400 || response.status === 401)

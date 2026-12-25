@@ -73,6 +73,8 @@ export function isEntryData(value: unknown): value is EntryData {
     (value.source === undefined ||
       (record(value.source) &&
         isProvider(value.source.provider) &&
+        (value.source.plan === undefined ||
+          (value.source.provider === 'openai' && value.source.plan === 'chatgpt')) &&
         shortString(value.source.model, 256) &&
         shortString(value.source.query, 5000) &&
         shortString(value.source.generatedAt, 40) &&

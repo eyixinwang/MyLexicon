@@ -1,5 +1,5 @@
 import { isProvider, type Provider, type AIProfile } from '../ai/providerConfig'
-import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
+import { unwrap, openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type { Operation } from '../domain/model'
 import { planSentenceVersionRepairs } from '../domain/sentenceVersions'
 import { DEFAULT_GEMINI_MODEL } from '../ai/models'
@@ -7,12 +7,11 @@ import { DEFAULT_GEMINI_MODEL } from '../ai/models'
 interface StoredOperation {
   id: string
   op: Operation
-  uploaded: boolean
+  synced?: boolean
 }
 
 interface LexiconDB extends DBSchema {
   operations: { key: string; value: StoredOperation }
-  seenFiles: { key: string; value: string }
   meta: { key: string; value: string }
 }
 
@@ -30,23 +29,30 @@ export function subscribeToChanges(callback: () => void): () => void {
   return () => channel.close()
 }
 function db() {
-  database ??= openDB<LexiconDB>('mylexicon-v1', 1, {
-    upgrade(store) {
-      store.createObjectStore('operations', { keyPath: 'id' })
-      store.createObjectStore('seenFiles')
-      store.createObjectStore('meta')
+  database ??= openDB<LexiconDB>('mylexicon-v1', 2, {
+    upgrade(store, version, _, transaction) {
+      if (!version) {
+        store.createObjectStore('operations', { keyPath: 'id' })
+        store.createObjectStore('meta')
+      } else {
+        const old = unwrap(store)
+        if (old.objectStoreNames.contains('seenFiles')) old.deleteObjectStore('seenFiles')
+        const meta = transaction.objectStore('meta')
+        for (const name of ['lastSyncedAt', 'chatgptHost', 'chatgptClients']) void meta.delete(name)
+      }
     },
   })
   return database
 }
 
 export async function getDeviceId(): Promise<string> {
-  const store = await db()
-  let id = await store.get('meta', 'deviceId')
+  const tx = (await db()).transaction('meta', 'readwrite')
+  let id = await tx.store.get('deviceId')
   if (!id) {
     id = crypto.randomUUID()
-    await store.put('meta', id, 'deviceId')
+    await tx.store.put(id, 'deviceId')
   }
+  await tx.done
   return id
 }
 
@@ -73,7 +79,7 @@ export async function getOperations(): Promise<Operation[]> {
 
 export async function getPendingOperations(): Promise<Operation[]> {
   return (await (await db()).getAll('operations'))
-    .filter((item) => !item.uploaded)
+    .filter((item) => !item.synced)
     .map((item) => item.op)
 }
 
@@ -90,7 +96,7 @@ export async function repairSentenceVersions(): Promise<number> {
   )
   if (repairs.length) {
     await tx.objectStore('meta').put(deviceId, 'deviceId')
-    for (const op of repairs) await operationStore.add({ id: op.id, op, uploaded: false })
+    for (const op of repairs) await operationStore.add({ id: op.id, op, synced: false })
   }
   await tx.done
   if (repairs.length) notifyChanged()
@@ -98,7 +104,7 @@ export async function repairSentenceVersions(): Promise<number> {
 }
 
 export async function addLocalOperation(op: Operation): Promise<void> {
-  await (await db()).add('operations', { id: op.id, op, uploaded: false })
+  await (await db()).add('operations', { id: op.id, op, synced: false })
   notifyChanged()
 }
 
@@ -111,7 +117,7 @@ export async function addLocalOperationOnce(op: Operation): Promise<void> {
     tx.abort()
     throw new Error('This capture ID already belongs to a different change.')
   }
-  if (!existing) await tx.store.add({ id: op.id, op, uploaded: false })
+  if (!existing) await tx.store.add({ id: op.id, op, synced: false })
   await tx.done
   if (!existing) notifyChanged()
 }
@@ -132,7 +138,7 @@ export async function addImportedOperations(ops: Operation[]): Promise<number> {
   for (let index = 0; index < ops.length; index++) {
     if (!existing[index]) {
       const op = ops[index]
-      await tx.store.add({ id: op.id, op, uploaded: false })
+      await tx.store.add({ id: op.id, op, synced: false })
       added++
     }
   }
@@ -141,37 +147,45 @@ export async function addImportedOperations(ops: Operation[]): Promise<number> {
   return added
 }
 
-export async function hasSeenFile(id: string): Promise<boolean> {
-  return !!(await (await db()).get('seenFiles', id))
+export async function syncCursor() {
+  return (await (await db()).get('meta', 'cursor')) ?? ''
 }
 
-export async function addRemoteBatch(fileId: string, ops: Operation[]): Promise<void> {
-  const store = await db()
-  const existing = await Promise.all(ops.map((op) => store.get('operations', op.id)))
-  for (let index = 0; index < ops.length; index++) {
-    const previous = existing[index]
-    if (previous && JSON.stringify(previous.op) !== JSON.stringify(ops[index])) {
-      throw new Error('A remote operation ID contains different content. Sync stopped.')
+// Never advance past a partial write. Another tab may have synced since the request began.
+export async function commitPage(
+  cursor: string,
+  sent: Operation[],
+  page: { operations: Operation[]; cursor: string } | null,
+) {
+  const tx = (await db()).transaction(['operations', 'meta'], 'readwrite')
+  const changes = tx.objectStore('operations'),
+    meta = tx.objectStore('meta')
+  if (((await meta.get('cursor')) ?? '') !== cursor) {
+    await tx.done
+    return false
+  }
+  let added = false
+  if (!page) {
+    // The remote database was restored. Reconcile the full log using immutable IDs.
+    for (const record of await changes.getAll()) await changes.put({ ...record, synced: false })
+    await meta.delete('cursor')
+    await meta.delete('lastSyncedAt')
+  } else {
+    for (const op of [...sent, ...page.operations]) {
+      const previous = await changes.get(op.id)
+      if (previous && JSON.stringify(previous.op) !== JSON.stringify(op)) {
+        tx.abort()
+        await tx.done.catch(() => undefined)
+        throw new Error('A remote change ID contains different content. Sync stopped.')
+      }
+      if (!previous) added = true
+      if (!previous?.synced) await changes.put({ id: op.id, op, synced: true })
     }
+    await meta.put(page.cursor, 'cursor')
   }
-  const tx = store.transaction(['operations', 'seenFiles'], 'readwrite')
-  for (const op of ops) {
-    await tx.objectStore('operations').put({ id: op.id, op, uploaded: true })
-  }
-  await tx.objectStore('seenFiles').put(fileId, fileId)
   await tx.done
-  notifyChanged()
-}
-
-export async function markUploaded(ops: Operation[], fileId: string): Promise<void> {
-  const store = await db()
-  const tx = store.transaction(['operations', 'seenFiles'], 'readwrite')
-  for (const op of ops) {
-    const item = await tx.objectStore('operations').get(op.id)
-    if (item) await tx.objectStore('operations').put({ ...item, uploaded: true })
-  }
-  await tx.objectStore('seenFiles').put(fileId, fileId)
-  await tx.done
+  if (added) notifyChanged()
+  return true
 }
 
 export async function getLastSyncedAt(): Promise<string | undefined> {
@@ -182,21 +196,21 @@ export async function setLastSyncedAt(at: string): Promise<void> {
   await (await db()).put('meta', at, 'lastSyncedAt')
 }
 
-const keySlot = (provider: Provider) =>
-  provider === 'gemini' ? 'geminiApiKey' : provider + 'ApiKey'
+const keys = new Map<Provider, string>()
+export function forgetKeys() {
+  keys.clear()
+}
 const modelSlot = (provider: Provider) =>
   provider === 'gemini' ? 'geminiModel' : provider + 'Model'
 
-// Read the provider and its credentials in the same transaction, including when switching.
+// Model preferences persist locally. Optional API keys exist only in this tab.
 export async function readAIProfile(select?: Provider): Promise<AIProfile> {
   const tx = (await db()).transaction('meta', 'readwrite')
   if (select) await tx.store.put(select, 'aiProvider')
   const stored = select ?? (await tx.store.get('aiProvider'))
-  const provider = isProvider(stored) ? stored : 'gemini'
-  const [key, model] = await Promise.all([
-    tx.store.get(keySlot(provider)),
-    tx.store.get(modelSlot(provider)),
-  ])
+  const provider = isProvider(stored) ? stored : 'chatgpt'
+  const key = keys.get(provider)
+  const model = await tx.store.get(modelSlot(provider))
   await tx.done
   return {
     provider,
@@ -206,9 +220,9 @@ export async function readAIProfile(select?: Provider): Promise<AIProfile> {
 }
 
 export async function saveAIKey(provider: Provider, key: string) {
-  const store = await db()
-  if (key.trim()) await store.put('meta', key.trim(), keySlot(provider))
-  else await store.delete('meta', keySlot(provider))
+  if (provider === 'chatgpt') throw new Error('ChatGPT uses an interactive sign-in.')
+  if (key.trim()) keys.set(provider, key.trim())
+  else keys.delete(provider)
 }
 export async function saveAIModel(provider: Provider, model: string) {
   await (await db()).put('meta', model, modelSlot(provider))

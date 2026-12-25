@@ -1,0 +1,152 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import {
+  IDBFactory,
+  IDBRequest,
+  IDBDatabase,
+  IDBTransaction,
+  IDBObjectStore,
+  IDBIndex,
+  IDBCursor,
+} from 'fake-indexeddb'
+import { Library } from '../server/database'
+import { emptyEntry, newEntryOperation, newReviewOperation, deriveLibrary } from '../domain/model'
+
+const subject = 'my-account'
+const entry = (id: string) => newEntryOperation(id, [], { ...emptyEntry(), text: id }, 'laptop')
+async function device(previous?: ReturnType<typeof entry>) {
+  vi.resetModules()
+  for (const [name, api] of Object.entries({
+    indexedDB: new IDBFactory(),
+    IDBRequest,
+    IDBDatabase,
+    IDBTransaction,
+    IDBObjectStore,
+    IDBIndex,
+    IDBCursor,
+  }))
+    vi.stubGlobal(name, api)
+  if (previous) {
+    const { openDB } = await import('idb')
+    const old = await openDB('mylexicon-v1', 1, {
+      upgrade(db) {
+        db.createObjectStore('operations', { keyPath: 'id' })
+        db.createObjectStore('seenFiles')
+        db.createObjectStore('meta')
+      },
+    })
+    await old.put('operations', { id: previous.id, op: previous, uploaded: true })
+    await old.put('meta', 'yesterday', 'lastSyncedAt')
+    old.close()
+  }
+  const data = await import('./storage')
+  const { syncLibrary } = await import('./sync')
+  await data.bindSubject(subject)
+  return { ...data, sync: (who = subject) => syncLibrary(who, new AbortController().signal) }
+}
+const dbs: Library[] = []
+function server() {
+  const db = new Library(':memory:')
+  dbs.push(db)
+  const request = vi.fn(async (url: string, options: RequestInit) => {
+    expect(url).toBe('/api/sync')
+    const input = JSON.parse(options.body as string)
+    expect(input.subject).toBe(subject)
+    return Response.json(db.sync(input))
+  })
+  vi.stubGlobal('fetch', request)
+  return { db, request }
+}
+afterEach(() => {
+  for (const db of dbs.splice(0)) db.close()
+  vi.unstubAllGlobals()
+})
+
+it('moves previously uploaded browser entries, pages a large import and round-trips reviews on another device', async () => {
+  const old = entry('prior')
+  const { request } = server()
+  const laptop = await device(old)
+  expect(await laptop.getLastSyncedAt()).toBeUndefined()
+  expect(await laptop.getPendingOperations()).toEqual([old])
+  await laptop.saveAIKey('openai', 'private-secret')
+  const records = Array.from({ length: 210 }, (_, i) => entry('word-' + i))
+  await laptop.addImportedOperations(records)
+  await laptop.sync()
+  expect(await laptop.getPendingOperations()).toEqual([])
+  expect(request.mock.calls).toHaveLength(3)
+  expect(JSON.stringify(request.mock.calls)).not.toContain('private-secret')
+  const phone = await device()
+  await phone.sync()
+  expect(await phone.getOperations()).toHaveLength(211)
+  await phone.addLocalOperation(newReviewOperation('prior', 3, 'phone'))
+  await phone.sync()
+  await laptop.sync()
+  expect(deriveLibrary(await laptop.getOperations()).reviews).toHaveLength(1)
+  expect(await laptop.addImportedOperations(records)).toBe(0)
+})
+it('does not send another account’s changes and retries an interrupted upload without duplication', async () => {
+  const { db, request } = server()
+  const local = await device()
+  await local.addLocalOperation(entry('one'))
+  await expect(local.sync('other')).rejects.toThrow('another account')
+  expect(request).not.toHaveBeenCalled()
+  request.mockImplementationOnce(async (_, init) => {
+    db.sync(JSON.parse(init.body as string))
+    throw new TypeError('offline')
+  })
+  await expect(local.sync()).rejects.toThrow('Cannot reach')
+  expect(await local.getPendingOperations()).toHaveLength(1)
+  await local.sync()
+  expect(db.sync({ cursor: '', operations: [] }).operations).toHaveLength(1)
+  expect(await local.getPendingOperations()).toHaveLength(0)
+})
+it('reconciles after a server restore even when the restored sequence numbers overlap', async () => {
+  server()
+  const local = await device()
+  await local.addLocalOperation(entry('one'))
+  await local.sync()
+  const { db } = server()
+  db.sync({ cursor: '', operations: [entry('two')] })
+  await local.sync()
+  expect(await local.getOperations()).toHaveLength(2)
+  expect(db.sync({ cursor: '', operations: [] }).operations).toHaveLength(2)
+})
+it('rolls back conflicting batches in both SQLite and IndexedDB without advancing the cursor', async () => {
+  const { db } = server()
+  const local = await device()
+  const a = entry('one'),
+    b = entry('two'),
+    invalid = { ...a, entryId: 'conflict' }
+  await local.addLocalOperation(a)
+  await local.sync()
+  const cursor = await local.syncCursor()
+  expect(() => db.sync({ cursor, operations: [b, invalid] })).toThrow('different content')
+  expect(db.sync({ cursor, operations: [] }).operations).toEqual([])
+  await expect(
+    local.commitPage(cursor, [], { operations: [b, invalid], cursor: 'bad' }),
+  ).rejects.toThrow('different content')
+  expect(await local.getOperations()).toEqual([a])
+  expect(await local.syncCursor()).toBe(cursor)
+  expect(await local.commitPage('stale', [], { operations: [b], cursor: 'bad' })).toBe(false)
+  expect(() => db.sync({ cursor, operations: [{ type: 'invalid' }] })).toThrow('Invalid')
+})
+it('preserves concurrent offline edits as two versions rather than overwriting one', async () => {
+  server()
+  const a = await device()
+  const op = entry('shared')
+  await a.addLocalOperation(op)
+  await a.sync()
+  const b = await device()
+  await b.sync()
+  for (const [client, text] of [
+    [a, 'first'],
+    [b, 'second'],
+  ] as const) {
+    await client.addLocalOperation(
+      newEntryOperation('shared', [op.id], { ...emptyEntry(), text }, text),
+    )
+  }
+  await a.sync()
+  await b.sync()
+  await a.sync()
+  expect(deriveLibrary(await a.getOperations()).conflicts[0].versions).toHaveLength(2)
+})

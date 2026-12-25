@@ -2,11 +2,8 @@ import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join, relative } from 'node:path'
 
-const root = 'dist'
-const base = process.env.VITE_BASE_PATH || '/'
-if (!base.startsWith('/') || !base.endsWith('/')) {
-  throw new Error('VITE_BASE_PATH must start and end with a slash.')
-}
+const root = 'dist/web'
+const base = '/'
 async function filesIn(directory) {
   const found = []
   for (const item of await readdir(directory, { withFileTypes: true })) {
@@ -21,7 +18,8 @@ const hash = createHash('sha256')
 for (const file of files) hash.update(await readFile(file))
 const cacheName = `mylexicon-${base.replaceAll('/', '_')}-${hash.digest('hex').slice(0, 12)}`
 const paths = files.map(
-  (file) => base + relative(root, file).split('/').map(encodeURIComponent).join('/'),
+  (file) =>
+    base + relative(root, file).replaceAll('\\', '/').split('/').map(encodeURIComponent).join('/'),
 )
 const source =
   `const CACHE = ${JSON.stringify(cacheName)};\n` +
@@ -35,6 +33,7 @@ const source =
   `});\n` +
   `self.addEventListener('fetch', event => {\n` +
   `  const url = new URL(event.request.url);\n` +
+  `  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/')) return;\n` +
   `  if (event.request.method !== 'GET' || url.origin !== self.location.origin || !url.pathname.startsWith(HOME)) return;\n` +
   `  if (event.request.mode === 'navigate') {\n` +
   `    event.respondWith(fetch(event.request).catch(() => caches.match(HOME + 'index.html')));\n` +

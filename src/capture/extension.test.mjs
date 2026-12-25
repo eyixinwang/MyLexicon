@@ -102,12 +102,12 @@ describe('extension routing and permissions', () => {
     expect(isServiceTab(`${DEFAULT_SERVICE}?view=revisit`, DEFAULT_SERVICE)).toBe(true)
     for (const value of [
       'https://evil.example/',
-      'https://eyixinwang.github.io/OtherProject/',
-      'https://eyixinwang.github.io/MyLexicon/?secret=key',
+      'https://wrong.example/other/',
+      'http://127.0.0.1:5173/?secret=key',
       'http://user:password@localhost:5173/',
     ])
       expect(() => serviceAddress(value)).toThrow()
-    expect(isServiceTab('https://eyixinwang.github.io/OtherProject/', DEFAULT_SERVICE)).toBe(false)
+    expect(isServiceTab('https://wrong.example/other/', DEFAULT_SERVICE)).toBe(false)
     expect(isServiceTab(`${DEFAULT_SERVICE}extra/`, DEFAULT_SERVICE)).toBe(false)
   })
   it('routes a save and discard to the original service tab even after another service tab becomes active', async () => {

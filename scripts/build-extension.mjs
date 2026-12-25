@@ -10,6 +10,12 @@ function crc32(bytes) {
   }
   return (crc ^ 0xffffffff) >>> 0
 }
+const origin = process.env.APP_ORIGIN
+if (
+  origin &&
+  (!/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}$/.test(origin) || new URL(origin).origin !== origin)
+)
+  throw new Error('APP_ORIGIN must be an HTTPS origin without a trailing slash.')
 const names = (await readdir('extension'))
   .filter((name) => /\.(js|json|html|css|png|md)$/.test(name))
   .sort()
@@ -18,7 +24,15 @@ const directory = []
 let offset = 0
 for (const name of names) {
   const filename = Buffer.from(`mylexicon-capture/${name}`)
-  const data = await readFile(`extension/${name}`)
+  let data = await readFile(`extension/${name}`)
+  if (origin && name === 'manifest.json') {
+    const manifest = JSON.parse(data)
+    manifest.host_permissions = [origin + '/*']
+    data = Buffer.from(JSON.stringify(manifest, null, 2))
+  }
+  if (origin && name === 'config.js') {
+    data = Buffer.from(data.toString().replace('http://127.0.0.1:5173/', origin + '/'))
+  }
   const crc = crc32(data)
   const local = Buffer.alloc(30)
   local.writeUInt32LE(0x04034b50, 0)
