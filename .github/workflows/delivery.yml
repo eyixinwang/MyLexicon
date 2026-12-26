@@ -1,0 +1,74 @@
+name: MyLexicon CI and delivery
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: delivery-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      package: ${{ steps.package.outputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm test
+      - run: npm run release
+        env:
+          APP_ORIGIN: https://mylexicon.ethanyxw.dev
+      - name: Package only runtime files
+        id: package
+        working-directory: dist
+        run: |
+          zip -q -X -D -r mylexicon.zip web api/main.js
+          digest=$(sha256sum mylexicon.zip | cut -d ' ' -f1)
+          echo "name=mylexicon-$GITHUB_RUN_ATTEMPT-$digest" >> "$GITHUB_OUTPUT"
+      - name: Exercise the updater against this build
+        run: |
+          bash -n deploy/enable-updates.sh
+          systemd-analyze verify deploy/mylexicon-update.service deploy/mylexicon-update.timer
+          python3 -B deploy/test_update.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' && github.repository_id == '1391548914'
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: dist/mylexicon.zip
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository_id == '1391548914'
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.check.outputs.package }}
+      - name: Publish the tested package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ needs.check.outputs.package }}
+        run: |
+          digest=$(sha256sum mylexicon.zip | cut -d ' ' -f1)
+          test "$PACKAGE" = "mylexicon-$GITHUB_RUN_ATTEMPT-$digest"
+          gh release create "ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" mylexicon.zip \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "MyLexicon ${GITHUB_SHA:0:12}" --notes "Commit $GITHUB_SHA. SHA-256 $digest"

@@ -25,6 +25,47 @@ Use a dedicated Ubuntu VM with Caddy, curl and xz-utils. Point a hostname at the
 3. Run `sudo bash install.sh YOUR_HOST` with the hostname alone. This replaces the default Caddy site. Allow inbound TCP 80 and 443 for HTTPS and keep the API and callback ports private.
 4. Verify owner sign-in. For a fresh server, import your latest JSON through Settings → Backup & restore, sync and check the library from another device.
 
+## Automatic updates on Oracle
+
+This optional setup targets the existing installation at `mylexicon.ethanyxw.dev` and the public `eyixinwang/MyLexicon` repository. GitHub Actions tests pull requests to `main`. A successful push to `main` also publishes a public prerelease containing the web app and compiled API. Only the publishing job gets repository write access. The VM makes outbound HTTPS requests about every five minutes. No extra inbound ports, GitHub runner on the VM, SSH key in Actions or GitHub token on the VM are needed.
+
+**Trust boundary.** Anyone able to put code on `main` can change the app that handles the library and login credentials. Protect your GitHub account, restrict writes and force pushes to `main`, and consider requiring pull requests with the `check` status. Review dependency and workflow changes carefully. The VM verifies the current commit, repository ID, successful push run, package SHA-256 from [Actions metadata](https://docs.github.com/en/rest/actions/artifacts#list-workflow-run-artifacts) and allowed file paths. This relies on GitHub and the trusted branch. There is no independent signing key.
+
+### Activate once
+
+1. Sync and export a private JSON copy in Settings. Check that the existing site works. The VM needs Python 3.9+, curl, the original installation layout and noninteractive sudo for the Ubuntu account.
+2. Push the reviewed changes to `main`. In [Actions](https://github.com/eyixinwang/MyLexicon/actions/workflows/delivery.yml), wait for **check** and **publish** to pass for that commit. GitHub success confirms publication. Deployment status lives on the VM.
+3. From that same checkout on the Mac, run the command below using your existing key and VM address. Verify the SSH host key if prompted. This installs three files from the committed version, starts the first deployment and enables the timer only after confirming the deployed commit.
+
+```sh
+bash deploy/enable-updates.sh /path/to/private.key ubuntu@VM_HOST
+```
+
+4. Verify the site and sync. Web-only updates keep the API running. If the compiled backend changes, the updater restarts it. Sign back into Google and reconnect ChatGPT through the SSH tunnel if enabled.
+
+### Inspect and recover
+
+On the VM, compare `current` with the commit on GitHub. To poll immediately, run `sudo systemctl start mylexicon-update.service`.
+
+```sh
+systemctl list-timers mylexicon-update.timer
+sudo journalctl -u mylexicon-update.service -n 30 --no-pager
+sudo cat /var/lib/mylexicon-delivery/status.json
+```
+
+- Failed or unfinished CI leaves the existing site in place. If a publication fails or the Actions artifact expires before installation, choose **Re-run all jobs** on the latest push.
+- The updater checks the home page and the unauthenticated API response over local HTTPS before and after switching. A failed switch restores the previous files. An interrupted switch triggers recovery on the next run. A failed commit is blocked until a different commit arrives. Push a fix or revert the offending change on `main`.
+- Rollback covers app files only. SQLite, credentials and Caddy configuration stay in place. Plan schema changes separately and keep them compatible with the previous backend.
+- To pause future deployments run `sudo systemctl disable --now mylexicon-update.timer`. Let any active update finish. Resume with `sudo systemctl enable --now mylexicon-update.timer`. The updater, systemd units, Caddy and Node are maintained manually. Re-run the activation command after reviewing updater changes.
+
+To reproduce the package tests locally from a clean checkout after `npm ci` and `npm test`, run
+
+```sh
+APP_ORIGIN=https://mylexicon.ethanyxw.dev npm run release
+(cd dist && zip -q -X -D -r mylexicon.zip web api/main.js)
+python3 -B deploy/test_update.py
+```
+
 ## Storage and access
 
 - **Owner sign-in** uses Google OpenID Connect with the `openid email` scopes. The server verifies the ID token and configured owner, then binds the database to the stable Google subject. Cookies expire in seven days at most. Sessions also end on logout or process restart.

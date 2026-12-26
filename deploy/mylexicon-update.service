@@ -1,0 +1,25 @@
+[Unit]
+Description=Pull a tested MyLexicon release from GitHub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/mylexicon/update.py
+TimeoutStartSec=10min
+StateDirectory=mylexicon-delivery
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/mylexicon /srv/mylexicon
+InaccessiblePaths=/var/lib/mylexicon /etc/mylexicon/server.env
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+MemoryMax=128M
