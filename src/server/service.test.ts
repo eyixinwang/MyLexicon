@@ -245,6 +245,10 @@ it('connects an owner through the separate callback, shares a renewable grant an
   expect(params.get('ext_agent_host_id')).toMatch(/^urn:uuid:/)
   const back = '/auth/callback?code=private-code&client_id=issued&state=' + params.get('state')
   const loop = (path: string) => send(path, null, '', { Host: '127.0.0.1:1455' }, app.callback)
+  const helper = () =>
+    send('/helper/status', null, '', { Host: '127.0.0.1:1455', Origin: '' }, app.callback)
+  expect((await helper()).data).toEqual({ mylexicon: true, completed: 0 })
+  expect((await loop('/helper/status')).status).toBe(400)
   expect((await send(back, null, a)).status).toBe(405)
   expect((await loop(back + 'wrong')).status).toBe(400)
   expect((await loop(back)).status).toBe(200)
@@ -341,6 +345,7 @@ it('connects an owner through the separate callback, shares a renewable grant an
   )
   const result = await ai('finish')
   expect(result.data.email).toBe('me@test.example')
+  expect((await helper()).data).toEqual({ mylexicon: true, completed: 1 })
   expect(JSON.stringify(result.data)).not.toContain('private-')
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3600000)
   const [left, right] = await Promise.all([ai('models'), ai('models', {}, b)])
@@ -396,4 +401,123 @@ it('serves the library without an AI listener or inference routes when subscript
   expect(
     (await send('/api/sync', { subject: 'owner', cursor: '', operations: [] }, cookie)).status,
   ).toBe(200)
+})
+
+it('isolates a revocable widget token from browser sessions and sync', async () => {
+  const feed = '/api/widget/entries'
+  for (const action of ['status', 'create', 'revoke'])
+    expect((await send('/api/widget/' + action)).status).toBe(401)
+  const owner = await authorize()
+  expect((await send('/api/widget/status', {}, owner)).data).toEqual({ active: false })
+  expect((await send(feed, null, owner)).status).toBe(401)
+  expect(
+    (await send('/api/widget/create', {}, owner, { Origin: 'https://evil.test' })).status,
+  ).toBe(403)
+  const issued = await send('/api/widget/create', {}, owner)
+  expect(issued.cache).toContain('no-store')
+  const { token } = issued.data
+  expect(token).toMatch(/^mlx_[\w-]{43}$/)
+  expect(files()).not.toContain(token)
+  expect((await send('/api/widget/create', {}, owner)).status).toBe(409)
+  expect((await send('/api/widget/status', {}, owner)).data).toEqual({ active: true })
+  const headers = { Authorization: 'Bearer ' + token }
+  for (const route of [
+    'sync',
+    'session',
+    'widget/status',
+    'widget/create',
+    'widget/revoke',
+    'ai/models',
+  ])
+    expect((await send('/api/' + route, {}, '', headers)).status).toBe(401)
+  expect((await send(feed + '?token=' + token, null, '', headers)).status).toBe(405)
+  expect((await send(feed, null, '', { ...headers, 'X-Forwarded-Proto': 'http' })).status).toBe(403)
+  expect((await send(feed, null, '', { ...headers, 'X-Widget-After': '!!' })).status).toBe(400)
+  await send('/api/logout', {}, owner)
+  await app.close()
+  await start(false)
+  const result = await send(feed, null, '', headers)
+  expect(result.cache).toContain('no-store')
+  expect(result.data).toEqual({ entries: [] })
+  const fresh = await authorize()
+  expect((await send('/api/widget/revoke', {}, fresh)).data).toEqual({ active: false })
+  expect((await send(feed, null, '', headers)).status).toBe(401)
+  expect((await send('/api/widget/create', {}, fresh)).data.token).not.toBe(token)
+  expect((await send(feed, null, '', headers)).status).toBe(401)
+})
+
+it('feeds only current display fields, including ungraded Revisit and legacy Library entries', async () => {
+  const owner = await authorize()
+  const { token } = (await send('/api/widget/create', {}, owner)).data
+  const entry = (id: string, text: string, parents: string[] = []) =>
+    newEntryOperation(
+      id,
+      parents,
+      { ...emptyEntry(), text, meaningZh: '中文', notes: 'private', context: 'private' },
+      'browser',
+    )
+  const old = entry('a', 'old')
+  const edited = entry('a', '  current\n  expression  ', [old.id])
+  const capture = entry('b', 'captured')
+  capture.value!.collection = 'revisit'
+  capture.value!.kind = 'sentence'
+  capture.value!.meaningZh = '字'.repeat(250)
+  const removed = entry('c', 'discarded')
+  const conflict = entry('d', 'one')
+  const operations = [
+    old,
+    edited,
+    capture,
+    removed,
+    newEntryOperation('c', [removed.id], null, 'phone'),
+    conflict,
+    newEntryOperation('d', [], null, 'phone'),
+    entry('e', '  '),
+    { ...old, id: 'review', type: 'review', rating: 4 },
+  ]
+  expect(
+    (await send('/api/sync', { subject: 'owner', cursor: '', operations }, owner)).status,
+  ).toBe(200)
+  const response = await send('/api/widget/entries', null, '', { Authorization: 'Bearer ' + token })
+  expect(response.data.entries).toEqual([
+    {
+      cursor: 'YQ',
+      text: 'current expression',
+      meaningZh: '中文',
+      kind: 'word',
+      collection: 'library',
+    },
+    {
+      cursor: 'Yg',
+      text: 'captured',
+      meaningZh: '字'.repeat(239) + '…',
+      kind: 'sentence',
+      collection: 'revisit',
+    },
+  ])
+  expect(
+    (await send('/api/sync', { subject: 'owner', cursor: '', operations: [] }, owner)).data
+      .operations,
+  ).toHaveLength(operations.length)
+})
+
+it('continues past a bounded batch and wraps in a stable order', async () => {
+  const owner = await authorize()
+  const { token } = (await send('/api/widget/create', {}, owner)).data
+  const operations = Array.from({ length: 50 }, (_, i) => {
+    const text = '词' + String(i).padStart(2, '0')
+    return newEntryOperation(text, [], { ...emptyEntry(), text, practiceEnabled: true }, 'browser')
+  })
+  await send('/api/sync', { subject: 'owner', cursor: '', operations }, owner)
+  const page = async (after = '') =>
+    (
+      await send('/api/widget/entries', null, '', {
+        Authorization: 'Bearer ' + token,
+        'X-Widget-After': after,
+      })
+    ).data.entries
+  const first = await page()
+  expect(first).toHaveLength(48)
+  const second = await page(first[47].cursor)
+  expect(second.slice(0, 3).map((e: { text: string }) => e.text)).toEqual(['词48', '词49', '词00'])
 })

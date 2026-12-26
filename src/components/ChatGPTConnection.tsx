@@ -11,7 +11,9 @@ import { providers } from '../ai/providerConfig'
 export function ChatGPTConnection() {
   const status = useSyncExternalStore(subscribeChatGPT, chatGPTStatus)
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [action, setAction] = useState<'connect' | 'disconnect'>()
+  const busy = !!action
+  const [switching, setSwitching] = useState(false)
   const [selected, setSelected] = useState<string>()
   const pending = useRef<AbortController | null>(null)
   const welcome = useRef<HTMLDialogElement>(null)
@@ -24,23 +26,35 @@ export function ChatGPTConnection() {
       </p>
     )
 
-  async function toggle() {
-    setBusy(true)
+  if (status.storageError)
+    return (
+      <p role="alert" className="message error">
+        Saved ChatGPT access could not be opened. Check the server key and owner configuration.
+      </p>
+    )
+  const choosing = !status.email || switching
+  const active = status.registrations.indexOf(status.active ?? '')
+  const choice = selected ?? (status.email ? '' : (status.registrations[0] ?? ''))
+  async function run(disconnect: boolean) {
+    setAction(disconnect ? 'disconnect' : 'connect')
     setError('')
     try {
-      if (status.email) {
+      if (disconnect) {
         if (!(await disconnectChatGPT()))
           setError('Disconnected. Remote revocation was not confirmed. Check ChatGPT settings.')
       } else {
         pending.current = new AbortController()
-        if (await connectChatGPT(selected ?? status.registrations[0] ?? '', pending.current.signal))
-          welcome.current?.showModal()
-        setSelected(undefined)
+        const { first, revoked } = await connectChatGPT(choice, pending.current.signal)
+        if (first) welcome.current?.showModal()
+        if (revoked === false)
+          setError('Switched accounts. Check ChatGPT settings to revoke the previous connection.')
       }
+      setSelected(undefined)
+      setSwitching(false)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Connection failed.')
     } finally {
-      setBusy(false)
+      setAction(undefined)
       pending.current = null
     }
   }
@@ -49,29 +63,38 @@ export function ChatGPTConnection() {
       <div className="setting-line">
         <span>ChatGPT plan</span>
         <strong role="status">
-          {status.email ?? (busy ? 'Waiting for ChatGPT…' : 'Not connected')}
+          {action === 'connect'
+            ? 'Waiting for ChatGPT…'
+            : status.email
+              ? 'Connected'
+              : 'Not connected'}
         </strong>
       </div>
-      {status.email ? (
-        <p className="helper">
-          {localAI
-            ? 'Connected to this local process. Stopping it ends the session.'
-            : 'Connected for your devices until disconnected, revoked or the server restarts.'}{' '}
-          New lookups and captures use your plan or enabled credits.
-        </p>
-      ) : (
+      {status.email && (
+        <div className="setting-line">
+          <span>Account</span>
+          <strong style={{ overflowWrap: 'anywhere' }}>
+            {status.labels?.[active] ?? status.email}
+          </strong>
+        </div>
+      )}
+      <p className="helper">
+        {localAI
+          ? 'Local session only. Stopping the development server ends the connection.'
+          : status.persistent
+            ? 'Persistent · Renews automatically on use, including after server restarts.'
+            : 'Session only · Reconnect after a server restart.'}
+      </p>
+      {choosing && (
         <>
           {!!status.registrations.length && (
             <label className="field">
-              ChatGPT registration
-              <select
-                disabled={busy}
-                value={selected ?? status.registrations[0]}
-                onChange={(e) => setSelected(e.target.value)}
-              >
+              {status.email ? 'Switch to' : 'ChatGPT account'}
+              <select disabled={busy} value={choice} onChange={(e) => setSelected(e.target.value)}>
                 {status.registrations.map((id, i) => (
-                  <option key={id} value={id}>
-                    {i === 0 ? 'Last used' : 'Saved'} · {id.slice(-8)}
+                  <option key={id} value={id} disabled={id === status.active}>
+                    {status.labels?.[i] ?? 'Account ' + (i + 1)}
+                    {id === status.active ? ' (current)' : ''}
                   </option>
                 ))}
                 <option value="">Add another account or workspace</option>
@@ -79,49 +102,72 @@ export function ChatGPTConnection() {
             </label>
           )}
           {localAI ? (
-            <p className="helper">
-              Sign in on this Mac. Keep port 1455 free of SSH tunnels. Lookups use your ChatGPT plan
-              or enabled credits.
-            </p>
+            <p className="helper">Sign in on this Mac with port 1455 free of SSH tunnels.</p>
           ) : (
-            <>
-              <p className="helper">
-                Connect once from a computer. Start the SSH tunnel for port 1455 first. You can
-                close it after sign-in and use your plan on your phone.
-              </p>
-              <details className="helper">
-                <summary>How to connect</summary>In a terminal on this computer, replace the SSH
-                destination with your server login and run
-                <code className="service-address">
-                  ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:1455:127.0.0.1:1455
-                  ubuntu@YOUR_VM_IP
-                </code>
-                Keep the terminal open during sign-in. Tokens stay in server memory. MyLexicon
-                stores registration identifiers for subsequent sign-ins.
-              </details>
-            </>
+            <p className="helper">
+              On your Mac, open <b>Connect MyLexicon.command</b> in the project folder or run{' '}
+              <code>npm run chatgpt:connect</code>. When the tunnel is ready, continue here on the
+              same Mac.
+            </p>
+          )}
+          {status.email && (
+            <p className="helper">
+              Switching affects all your devices. Your current account stays connected until sign-in
+              succeeds.
+            </p>
           )}
         </>
       )}
       <div className="button-row">
-        {busy && !status.email ? (
-          <button type="button" className="button ghost" onClick={() => pending.current?.abort()}>
-            Cancel sign-in
-          </button>
+        {busy ? (
+          action === 'connect' ? (
+            <button type="button" className="button ghost" onClick={() => pending.current?.abort()}>
+              Cancel sign-in
+            </button>
+          ) : (
+            <span>Disconnecting…</span>
+          )
+        ) : choosing ? (
+          <>
+            <button
+              type="button"
+              className="button primary"
+              data-oai-siwc-button=""
+              onClick={() => run(false)}
+            >
+              Continue with ChatGPT
+            </button>
+            {status.email && (
+              <button
+                type="button"
+                className="button ghost"
+                onClick={() => {
+                  setSwitching(false)
+                  setSelected(undefined)
+                  setError('')
+                }}
+              >
+                Cancel
+              </button>
+            )}
+          </>
         ) : (
-          <button
-            type="button"
-            className={'button ' + (status.email ? 'ghost' : 'primary')}
-            data-oai-siwc-button={status.email ? undefined : ''}
-            disabled={busy}
-            onClick={toggle}
-          >
-            {status.email
-              ? localAI
-                ? 'Disconnect locally'
-                : 'Disconnect on all devices'
-              : 'Continue with ChatGPT'}
-          </button>
+          <>
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => {
+                setSwitching(true)
+                setSelected('')
+                setError('')
+              }}
+            >
+              Switch account
+            </button>
+            <button type="button" className="button ghost" onClick={() => run(true)}>
+              {localAI ? 'Disconnect locally' : 'Disconnect on all devices'}
+            </button>
+          </>
         )}
         <a href={providers.chatgpt.pricing} target="_blank" rel="noreferrer">
           Manage usage

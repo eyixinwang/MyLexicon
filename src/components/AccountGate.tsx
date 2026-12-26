@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ApiError, localAI, localPreview, post, type Account, type PlanStatus } from '../data/api'
 import { bindSubject, forgetKeys } from '../data/storage'
+import { rememberEntry, takeEntryLink } from '../data/entryLink'
 import { updateChatGPT } from '../ai/chatgpt/client'
 
 const preview: Account = {
@@ -59,9 +60,12 @@ export function AccountGate({
     if (channel) channel.onmessage = lock
     window.addEventListener('mylexicon-lock', lock)
     const failed = new URLSearchParams(location.search).get('signin') === 'failed'
+    const pending = takeEntryLink()
     if (failed) {
-      history.replaceState(null, '', '/')
+      history.replaceState(null, '', '/' + (location.hash || pending))
       setError('Google sign-in failed. Use the owner account or check the server configuration.')
+    } else if (pending && !location.hash && !location.search) {
+      history.replaceState(null, '', '/' + pending)
     }
     async function check(initial = false) {
       if (locked || checking) return
@@ -107,6 +111,7 @@ export function AccountGate({
       const { url } = await post<{ url: string }>('auth/start')
       if (new URL(url).origin !== 'https://accounts.google.com')
         throw new Error('Invalid sign-in address.')
+      rememberEntry(location.hash)
       location.assign(url)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Sign-in failed.')
