@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "chatgpt:connect": "bash \"Connect MyLexicon.command\"",
     "dev:ai": "node scripts/build-extension.mjs public/mylexicon-capture.zip && node scripts/dev-ai.mjs",
     "dev": "node scripts/build-extension.mjs public/mylexicon-capture.zip && vite --host 127.0.0.1 --port 5173 --strictPort",
     "build": "tsc --noEmit && vite build --outDir dist/web && node scripts/build-extension.mjs dist/web/mylexicon-capture.zip && node scripts/generate-sw.mjs && vite build --ssr src/server/main.ts --outDir dist/api",

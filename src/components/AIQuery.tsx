@@ -17,6 +17,7 @@ import { type EntryData, type EntryView } from '../domain/model'
 import { EntryEditor } from './EntryEditor'
 
 interface Props {
+  initialQuery?: string
   profile: AIProfile
   enabled: boolean
   onSave: (data: EntryData) => Promise<EntryView>
@@ -27,6 +28,7 @@ interface Props {
 }
 
 export function AIQuery({
+  initialQuery = '',
   profile,
   enabled,
   onSave,
@@ -35,7 +37,7 @@ export function AIQuery({
   renderEntry,
   renderDraft,
 }: Props) {
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(initialQuery)
   const plan = useSyncExternalStore(subscribeChatGPT, chatGPTStatus)
   const [busy, setBusy] = useState(false)
   const [stage, setStage] = useState('')
@@ -50,7 +52,15 @@ export function AIQuery({
   const [editing, setEditing] = useState(false)
   const controller = useRef<AbortController | null>(null)
   const busyRef = useRef(false)
-  useEffect(() => () => controller.current?.abort(), [])
+  useEffect(() => {
+    // A widget lookup mounts once per redeemed search. Defer until after
+    // Strict Mode's setup/cleanup cycle so it cannot start a second lookup.
+    const timer = initialQuery ? setTimeout(() => void run(initialQuery), 0) : undefined
+    return () => {
+      clearTimeout(timer)
+      controller.current?.abort()
+    }
+  }, [initialQuery])
 
   async function run(text: string, useAI = false) {
     if (busyRef.current || !enabled) return

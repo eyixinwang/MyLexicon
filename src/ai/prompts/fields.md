@@ -32,7 +32,7 @@ Relevant domain, e.g. everyday conversation, business, academic, engineering.
 
 ## register
 
-Formality and suitable setting, e.g. informal, neutral, formal.
+Give the formality and one typical situation in concise Simplified Chinese, e.g. 中性 · 请同事审阅初稿. Describe a common use of this sense without quoting the source passage or claiming measured frequency.
 
 ## toneNotes
 
@@ -48,7 +48,7 @@ A suitable situation for this expression, or empty if not helpful.
 
 ## examples.en
 
-Natural English example.
+A short, natural English example of this sense. Prefer a complete sentence under 12 words. Create a fresh example without copying the source passage or personal details.
 
 ## examples.zh
 
