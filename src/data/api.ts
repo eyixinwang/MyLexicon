@@ -27,6 +27,10 @@ export class ApiError extends Error {
 export interface PlanStatus {
   enabled: boolean
   email?: string
+  persistent?: boolean
+  storageError?: boolean
+  labels?: string[]
+  active?: string
   registrations: string[]
 }
 export interface Account {

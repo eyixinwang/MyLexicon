@@ -22,7 +22,7 @@ export function updateChatGPT(next: PlanStatus) {
 export const connectMessage = 'Connect ChatGPT in MyLexicon Settings to use your plan.'
 export async function disconnectChatGPT() {
   const response = await post<{ revoked: boolean }>('ai/disconnect')
-  updateChatGPT({ ...status, email: undefined })
+  updateChatGPT({ ...status, active: undefined, email: undefined })
   return response.revoked
 }
 export async function connectChatGPT(clientId: string, signal: AbortSignal) {
@@ -38,15 +38,14 @@ export async function connectChatGPT(clientId: string, signal: AbortSignal) {
     while (true) {
       await new Promise((resolve) => setTimeout(resolve, 1300))
       timeout.throwIfAborted()
-      const result = await post<PlanStatus & { pending?: boolean; first?: boolean }>(
-        'ai/finish',
-        {},
-        timeout,
-      )
+      const result = await post<
+        PlanStatus & { pending?: boolean; first?: boolean; revoked?: boolean }
+      >('ai/finish', {}, timeout)
       if (result.pending) continue
       timeout.throwIfAborted()
-      updateChatGPT({ enabled: true, email: result.email, registrations: result.registrations })
-      return result.first
+      const { first, revoked, ...plan } = result
+      updateChatGPT(plan)
+      return { first, revoked }
     }
   } catch (error) {
     if (timeout.aborted) {
@@ -73,7 +72,7 @@ async function request<T>(
     return await post<T>('ai/' + action, body, signal, readStream)
   } catch (error) {
     if (error instanceof ApiError && error.disconnected)
-      updateChatGPT({ ...status, email: undefined })
+      updateChatGPT({ ...status, active: undefined, email: undefined })
     throw error
   }
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EntryEditor } from './components/EntryEditor'
 import { AIQuery } from './components/AIQuery'
 import { AISettings } from './components/AISettings'
+import { WidgetSettings } from './components/WidgetSettings'
 import { TranslationAlternatives } from './components/TranslationAlternatives'
 import { EntryPronunciation } from './components/EntryPronunciation'
 import { EntryVersions } from './components/EntryVersions'
@@ -229,9 +230,10 @@ export default function App() {
 }
 
 function Workspace({ account, logout }: { account: Account; logout: () => Promise<void> }) {
-  const [page, setPage] = useState<Page>(() =>
-    new URLSearchParams(window.location.search).get('view') === 'revisit' ? 'revisit' : 'lookup',
-  )
+  const [page, setPage] = useState<Page>(() => {
+    const view = new URLSearchParams(window.location.search).get('view')
+    return view === 'revisit' || view === 'settings' ? view : 'lookup'
+  })
   const [operations, setOperations] = useState<Awaited<ReturnType<typeof getOperations>>>([])
   const [ready, setReady] = useState(false)
   const [deviceId, setDeviceId] = useState('')
@@ -998,6 +1000,7 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                     Keep an independent backup. Browser storage can be cleared by the device.
                   </p>
                 </section>
+                <WidgetSettings />
               </div>
               <section className="conflicts-section">
                 <div className="section-heading">

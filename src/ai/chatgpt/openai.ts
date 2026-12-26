@@ -26,6 +26,8 @@ export class PlanError extends Error {
 export interface Registration {
   clientId: string
   subjectHash: string
+  email?: string
+  number?: number
 }
 
 export function authorization(redirect: string, hostId: string, saved?: Registration) {
@@ -280,8 +282,22 @@ export async function renew(grant: Grant): Promise<Grant> {
       resource: api,
     }),
   })
-  if (response.status === 400 || response.status === 401 || response.status === 403) throw invalid()
-  if (!response.ok) throw new PlanError('Could not renew ChatGPT. Try again later.')
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    const code = body?.error?.code ?? body?.error ?? body?.code
+    if (
+      [
+        'invalid_grant',
+        'invalid_refresh_token',
+        'token_expired',
+        'refresh_token_expired',
+        'refresh_token_invalidated',
+        'refresh_token_reused',
+      ].includes(code)
+    )
+      throw invalid()
+    throw new PlanError('Could not renew ChatGPT. Try again later.')
+  }
   const tokens = await response.json()
   const scopes = new Set(String(tokens?.scope).split(/\s+/))
   if (
