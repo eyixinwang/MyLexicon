@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type { JWTVerifyGetKey } from 'jose'
-import { QUERY_LIMIT } from '../ai/gemini'
+import { QUERY_LIMIT } from '../ai/entry'
+import type { LookupPreview } from '../ai/chatgpt/preview'
 import {
   authorization,
   exchange,
+  type entrySpec,
   generatePlanEntry,
   listPlanModels,
   PlanError,
@@ -34,6 +36,7 @@ export class Plan {
   constructor(
     private library: Library,
     private keys?: JWTVerifyGetKey,
+    private loadSpec?: (reading: boolean) => Promise<ReturnType<typeof entrySpec>>,
   ) {
     this.host = library.get('host') ?? 'urn:uuid:' + randomUUID()
     library.set('host', this.host)
@@ -47,6 +50,12 @@ export class Plan {
       email: this.grant?.email,
       registrations: this.registrations().map((r) => r.clientId),
     }
+  }
+  hasSessionOrPendingLogin() {
+    return (
+      !!this.grant ||
+      (!!this.pending && (this.pending.until > Date.now() || !!this.pending.finishing))
+    )
   }
   start(owner: OwnerSession, clientId: unknown) {
     if (this.grant || this.pending?.finishing)
@@ -124,7 +133,12 @@ export class Plan {
         })
     return this.renewing
   }
-  async request(action: 'models' | 'lookup', body: Record<string, unknown>, client: AbortSignal) {
+  async request(
+    action: 'models' | 'lookup',
+    body: Record<string, unknown>,
+    client: AbortSignal,
+    onPreview?: (preview: LookupPreview) => void,
+  ) {
     const controller = this.stop
     const signal = AbortSignal.any([
       controller.signal,
@@ -158,6 +172,8 @@ export class Plan {
         model,
         signal,
         typeof context === 'string' ? { context } : undefined,
+        onPreview,
+        await this.loadSpec?.(typeof context === 'string'),
       )
       signal.throwIfAborted()
       return result

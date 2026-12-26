@@ -1,3 +1,6 @@
+import tutor from '../ai/prompts/tutor.md?raw'
+import reading from '../ai/prompts/reading.md?raw'
+import { promptText } from '../ai/prompts'
 import { request, type Server } from 'node:http'
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -293,8 +296,28 @@ it('connects an owner through the separate callback, shares a renewable grant an
       expect(body.store).toBe(false)
       expect(body.stream).toBe(true)
       expect(init.body).not.toContain('private.example')
-      return new Response(
+      const preview =
         'data: ' +
+        JSON.stringify({
+          type: 'response.output_text.delta',
+          delta: JSON.stringify({
+            text: 'hello',
+            kind: 'word',
+            meaningZh: '你好',
+            definitionEn: 'unfinished',
+          }),
+        }) +
+        '\n\n'
+      if (body.input[0].content === 'quota')
+        return new Response(
+          preview +
+            'data: {"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}}\n\n',
+        )
+      if (body.input[0].content.includes('surroundingText'))
+        expect(body.instructions).toBe(promptText(tutor, reading))
+      return new Response(
+        preview +
+          'data: ' +
           JSON.stringify({
             type: 'response.completed',
             response: {
@@ -339,6 +362,20 @@ it('connects an owner through the separate callback, shares a renewable grant an
     meaningZh: '你好',
     source: { provider: 'openai', plan: 'chatgpt' },
   })
+  const stream = (query: string, cookie = b) =>
+    send('/api/ai/lookup', { query, model: 'allowed' }, cookie, { Accept: 'text/event-stream' })
+  expect((await stream('hello', '')).status).toBe(401)
+  const ok = await stream('hello')
+  expect(ok.cache).toContain('no-transform')
+  expect(ok.data).toContain(
+    'event: preview\ndata: {"text":"hello","meaningZh":"你好"}\n\nevent: complete',
+  )
+  expect(ok.data).not.toMatch(/unfinished|new-access|private-refresh/)
+  const failed = await stream('quota')
+  expect(failed.data).toContain('event: preview')
+  expect(failed.data).toContain('event: failure')
+  expect(failed.data).toContain('usage limit')
+  expect(failed.data).not.toContain('event: complete')
   expect((await ai('disconnect')).data.revoked).toBe(true)
   expect(revoked).toBe('rotated')
   expect((await ai('models', {}, b)).data.disconnected).toBe(true)

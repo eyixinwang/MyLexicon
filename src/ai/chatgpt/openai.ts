@@ -2,7 +2,10 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose'
 import { EventSourceParserStream } from 'eventsource-parser/stream'
-import { geminiRequest, LEXICON_SCHEMA, parseGeminiEntry, type ReadingContext } from '../gemini'
+import { lookupInput, LEXICON_SCHEMA, parseGeneratedEntry, type ReadingContext } from '../entry'
+import { previewReader, type LookupPreview } from './preview'
+
+import { lookupInstructions } from '../prompts'
 
 const issuer = 'https://auth.openai.com'
 const api = 'https://api.openai.com/v1'
@@ -187,22 +190,28 @@ export async function listPlanModels(access: string, signal: AbortSignal) {
   )
 }
 
+export function entrySpec(reading: boolean) {
+  return { instructions: lookupInstructions(reading), schema: LEXICON_SCHEMA }
+}
+
 export async function generatePlanEntry(
   access: string,
   query: string,
   model: string,
   signal: AbortSignal,
   reading?: ReadingContext,
+  onPreview?: (preview: LookupPreview) => void,
+  spec = entrySpec(!!reading),
 ) {
-  const prompt = geminiRequest(query, reading)
+  const preview = onPreview && previewReader(onPreview)
   const response = await send(access, signal, {
     model,
     store: false,
     stream: true,
-    instructions: prompt.systemInstruction.parts[0].text,
-    input: [{ role: 'user', content: prompt.contents[0].parts[0].text }],
+    instructions: spec.instructions,
+    input: [{ role: 'user', content: lookupInput(query, reading) }],
     text: {
-      format: { type: 'json_schema', name: 'lexicon_entry', strict: true, schema: LEXICON_SCHEMA },
+      format: { type: 'json_schema', name: 'lexicon_entry', strict: true, schema: spec.schema },
     },
   })
   const incomplete = new PlanError('ChatGPT did not return a complete entry. Nothing was saved.')
@@ -217,6 +226,8 @@ export async function generatePlanEntry(
       const { value, done } = await reader.read()
       if (done || value.data === '[DONE]') throw incomplete
       const event = JSON.parse(value.data)
+      if (event.type === 'response.output_text.delta' && typeof event.delta === 'string')
+        preview?.(event.delta)
       if (event.type === 'response.failed' || event.type === 'error')
         failure(502, event.response?.error?.code ?? event.error?.code ?? event.code)
       if (event.type === 'response.incomplete' || event.type === 'response.refusal.delta')
@@ -235,14 +246,14 @@ export async function generatePlanEntry(
         throw incomplete
       try {
         // Keep the existing OpenAI provenance identifier compatible with existing backups.
-        const entry = parseGeminiEntry(
+        const entry = parseGeneratedEntry(
           JSON.parse(parts[0].text),
           query,
           new Date().toISOString(),
           model,
-          'openai',
+          'chatgpt',
         )
-        if (entry.source) entry.source.plan = 'chatgpt'
+        if (entry.source) entry.source = { ...entry.source, provider: 'openai', plan: 'chatgpt' }
         return reading ? { ...entry, text: query.trim(), context: reading.context.trim() } : entry
       } catch {
         throw new PlanError('ChatGPT returned an invalid entry. Nothing was saved.')

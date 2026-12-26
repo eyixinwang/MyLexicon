@@ -1,4 +1,4 @@
-import { QUERY_LIMIT } from '../ai/gemini'
+import { QUERY_LIMIT } from '../ai/entry'
 
 export const CAPTURE_REQUEST = 'mylexicon:capture:request:v1'
 export const CAPTURE_RESPONSE = 'mylexicon:capture:response:v1'

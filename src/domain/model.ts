@@ -16,7 +16,7 @@ export interface TranslationAlternative {
 }
 
 export interface EntrySource {
-  provider: import('../ai/providerConfig').Provider
+  provider: import('../ai/providerConfig').SourceProvider
   plan?: 'chatgpt'
   model: string
   query: string

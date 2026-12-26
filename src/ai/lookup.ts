@@ -1,6 +1,6 @@
 import { deriveLibrary, type EntryData, type EntryView, type Operation } from '../domain/model'
 import { searchEntries } from '../domain/search'
-import { validateQuery } from './gemini'
+import { validateQuery } from './entry'
 
 type LookupResult =
   { source: 'saved' | 'related'; entries: EntryView[] } | { source: 'generated'; data: EntryData }

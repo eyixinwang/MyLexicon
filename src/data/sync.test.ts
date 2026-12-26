@@ -67,7 +67,7 @@ it('moves previously uploaded browser entries, pages a large import and round-tr
   const laptop = await device(old)
   expect(await laptop.getLastSyncedAt()).toBeUndefined()
   expect(await laptop.getPendingOperations()).toEqual([old])
-  await laptop.saveAIKey('openai', 'private-secret')
+  await laptop.saveAIKey('deepseek', 'private-secret')
   const records = Array.from({ length: 210 }, (_, i) => entry('word-' + i))
   await laptop.addImportedOperations(records)
   await laptop.sync()
@@ -149,4 +149,23 @@ it('preserves concurrent offline edits as two versions rather than overwriting o
   await b.sync()
   await a.sync()
   expect(deriveLibrary(await a.getOperations()).conflicts[0].versions).toHaveLength(2)
+})
+
+it('syncs historical API sources without changing the recorded provider', async () => {
+  server()
+  const laptop = await device()
+  for (const provider of ['gemini', 'openai', 'openrouter'] as const) {
+    const source = { provider, model: 'old', query: 'hello', generatedAt: '2026-01-01T00:00:00Z' }
+    const value = { ...emptyEntry(), text: 'hello', source }
+    await laptop.addLocalOperation(newEntryOperation(provider, [], value, 'laptop'))
+  }
+  await laptop.sync()
+  const phone = await device()
+  await phone.sync()
+  const library = deriveLibrary(await phone.getOperations())
+  expect(library.entries.map((e) => e.data.source?.provider).sort()).toEqual([
+    'gemini',
+    'openai',
+    'openrouter',
+  ])
 })

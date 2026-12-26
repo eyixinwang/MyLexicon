@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ApiError, localPreview, post, type Account } from '../data/api'
+import { ApiError, localAI, localPreview, post, type Account, type PlanStatus } from '../data/api'
 import { bindSubject, forgetKeys } from '../data/storage'
 import { updateChatGPT } from '../ai/chatgpt/client'
 
@@ -20,6 +20,24 @@ export function AccountGate({
   const [busy, setBusy] = useState(false)
   const [attempt, retry] = useState(0)
   useEffect(() => {
+    if (localAI) {
+      let active = true
+      void post<PlanStatus>('ai/status')
+        .then((plan) => {
+          if (!active) return
+          updateChatGPT(plan)
+          setAccount({ ...preview, plan })
+        })
+        .catch((reason) => {
+          if (active) setError(reason instanceof Error ? reason.message : 'Local AI unavailable.')
+        })
+        .finally(() => {
+          if (active) setLoading(false)
+        })
+      return () => {
+        active = false
+      }
+    }
     if (localPreview) {
       setAccount(preview)
       setLoading(false)
@@ -106,6 +124,16 @@ export function AccountGate({
   }
   if (loading) return <div className="loading">Opening your lexicon…</div>
   if (account) return children(account, logout)
+  if (localAI)
+    return (
+      <main className="lock-screen">
+        <div className="lock-card">
+          <h1>Local AI testing</h1>
+          <p role="alert">{error}</p>
+          <p>Open the original tab or restart npm run dev:ai and reload this page.</p>
+        </div>
+      </main>
+    )
   return (
     <main className="lock-screen">
       <div className="lock-card">

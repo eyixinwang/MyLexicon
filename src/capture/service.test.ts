@@ -206,7 +206,7 @@ describe('browser capture lifecycle', () => {
       )
     expect(isEntryData({ ...preview.data, collection: 'unknown' })).toBe(false)
   })
-  it('validates every external boundary before contacting Gemini', () => {
+  it('validates every external boundary before contacting AI', () => {
     for (const fields of [
       { text: ' ' },
       { text: 'x'.repeat(5001) },

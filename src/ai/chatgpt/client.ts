@@ -1,6 +1,8 @@
-import { ApiError, post, type PlanStatus } from '../../data/api'
+import { ApiError, localAI, post, type PlanStatus } from '../../data/api'
+import { EventSourceParserStream } from 'eventsource-parser/stream'
+import { isPreview, type LookupPreview } from './preview'
 import { isEntryData } from '../../domain/validation'
-import type { ReadingContext } from '../gemini'
+import type { ReadingContext } from '../entry'
 
 let status: PlanStatus = { enabled: false, registrations: [] }
 const listeners = new Set<() => void>()
@@ -49,17 +51,26 @@ export async function connectChatGPT(clientId: string, signal: AbortSignal) {
   } catch (error) {
     if (timeout.aborted) {
       void post('ai/cancel').catch(() => undefined)
-      throw new Error('Sign-in cancelled or expired. Check the SSH connection and retry.')
+      throw new Error(
+        localAI
+          ? 'Local sign-in cancelled or expired. Try again.'
+          : 'Sign-in cancelled or expired. Check the SSH connection and retry.',
+      )
     }
     throw error
   } finally {
     popup.close()
   }
 }
-async function request<T>(action: string, body: object, signal: AbortSignal) {
+async function request<T>(
+  action: string,
+  body: object,
+  signal: AbortSignal,
+  readStream?: (body: NonNullable<Response['body']>) => Promise<T>,
+) {
   if (!status.email) throw new Error(connectMessage)
   try {
-    return await post<T>('ai/' + action, body, signal)
+    return await post<T>('ai/' + action, body, signal, readStream)
   } catch (error) {
     if (error instanceof ApiError && error.disconnected)
       updateChatGPT({ ...status, email: undefined })
@@ -75,14 +86,46 @@ export async function chatGPTModels(signal: AbortSignal) {
   if (!Array.isArray(models)) throw new Error('Invalid model list.')
   return models
 }
+async function readLookup(
+  stream: NonNullable<Response['body']>,
+  show: (preview: LookupPreview) => void,
+  signal: AbortSignal,
+): Promise<unknown> {
+  const reader = stream
+    .pipeThrough(new TextDecoderStream())
+    .pipeThrough(new EventSourceParserStream({ maxBufferSize: 2_000_000 }))
+    .getReader()
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      signal.throwIfAborted()
+      if (done) throw new Error('Lookup interrupted. Nothing was saved.')
+      const data = JSON.parse(value.data)
+      if (value.event === 'preview' && isPreview(data)) show(data)
+      if (value.event === 'failure') throw new ApiError(data.error, data.status, data.disconnected)
+      if (value.event === 'complete') return data
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined)
+  }
+}
+
 export async function chatGPTLookup(
   query: string,
   model: string,
   signal: AbortSignal,
   reading?: ReadingContext,
+  onPreview?: (preview: LookupPreview) => void,
 ) {
   if (!model) throw new Error('Choose a ChatGPT model in Settings first.')
-  const entry = await request('lookup', { query, model, reading }, signal)
+  const entry = await request(
+    'lookup',
+    { query, model, reading },
+    signal,
+    onPreview && typeof TextDecoderStream !== 'undefined'
+      ? (stream) => readLookup(stream, onPreview, signal)
+      : undefined,
+  )
   if (!isEntryData(entry)) throw new Error('ChatGPT returned an invalid entry. Nothing was saved.')
   return entry
 }

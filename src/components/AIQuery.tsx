@@ -8,8 +8,9 @@ import {
 } from 'react'
 import { canConnect, connectionHint, lookupAI } from '../ai/providerClient'
 import { chatGPTStatus, subscribeChatGPT } from '../ai/chatgpt/client'
-import { providers, type AIProfile } from '../ai/providerConfig'
-import { QUERY_LIMIT } from '../ai/gemini'
+import type { LookupPreview } from '../ai/chatgpt/preview'
+import { providers, sourceLabel, type AIProfile } from '../ai/providerConfig'
+import { QUERY_LIMIT } from '../ai/entry'
 import { resolveQuery } from '../ai/lookup'
 import { getOperations } from '../data/storage'
 import { type EntryData, type EntryView } from '../domain/model'
@@ -45,6 +46,7 @@ export function AIQuery({
     entries: EntryView[]
   }>()
   const [draft, setDraft] = useState<EntryData>()
+  const [preview, setPreview] = useState<LookupPreview>()
   const [editing, setEditing] = useState(false)
   const controller = useRef<AbortController | null>(null)
   const busyRef = useRef(false)
@@ -75,7 +77,9 @@ export function AIQuery({
             )
           setStage('Asking ' + providers[profile.provider].label + '…')
           timeout = setTimeout(() => abort.abort(), 65000)
-          const data = await lookupAI(text, profile, abort.signal)
+          const data = await lookupAI(text, profile, abort.signal, undefined, (value) => {
+            if (!abort.signal.aborted) setPreview(value)
+          })
           clearTimeout(timeout)
           return data
         },
@@ -90,12 +94,15 @@ export function AIQuery({
       setDraft(resolved.data)
     } catch (reason) {
       setError(
-        reason instanceof Error
-          ? reason.message
-          : 'Could not complete your query. Please try again.',
+        abort.signal.aborted
+          ? 'Lookup stopped. Nothing was saved.'
+          : reason instanceof Error
+            ? reason.message
+            : 'Could not complete your query. Please try again.',
       )
     } finally {
       clearTimeout(timeout)
+      setPreview(undefined)
       controller.current = null
       busyRef.current = false
       setBusy(false)
@@ -199,12 +206,18 @@ export function AIQuery({
       )}
       {busy && (
         <div className="query-status" role="status">
-          <span>{stage}</span>
+          <span>{preview ? 'Preview · Finishing your entry…' : stage}</span>
           {stage !== 'Saving to your lexicon…' && (
             <button className="text-button" onClick={() => controller.current?.abort()}>
               Cancel
             </button>
           )}
+        </div>
+      )}
+      {preview && (
+        <div className="lookup-preview" role="status">
+          <strong lang="en">{preview.text}</strong>
+          <span lang="zh-Hans">{preview.meaningZh}</span>
         </div>
       )}
       {error && !editing && (
@@ -217,8 +230,8 @@ export function AIQuery({
           <div className="query-result-heading" role="status">
             <strong>Review your response</strong>
             <span className="muted small">
-              {providers[draft.source?.plan ?? draft.source?.provider ?? profile.provider].label} ·
-              Not saved
+              {sourceLabel(draft.source?.plan ?? draft.source?.provider ?? profile.provider)} · Not
+              saved
             </span>
           </div>
           <p className="helper query-submitted">For “{draft.source?.query ?? query.trim()}”</p>

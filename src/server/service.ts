@@ -2,8 +2,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { isIP } from 'node:net'
 import type { JWTVerifyGetKey } from 'jose'
 import { PlanError } from '../ai/chatgpt/openai'
+import type { LookupPreview } from '../ai/chatgpt/preview'
 import { Library, RequestError } from './database'
-import { clearLogin, clearSession, Identity, type Config } from './identity'
+import { clearLogin, clearSession, Identity, type Config, type OwnerSession } from './identity'
 import { Plan } from './plan'
 
 const options = {
@@ -13,7 +14,7 @@ const options = {
   maxHeaderSize: 16384,
 }
 
-async function read(req: IncomingMessage, maximum: number) {
+export async function read(req: IncomingMessage, maximum: number) {
   if (req.headers['content-type'] !== 'application/json')
     throw new RequestError(415, 'Expected JSON.')
   const limit = () => new RequestError(413, 'Request too large.')
@@ -36,7 +37,7 @@ async function read(req: IncomingMessage, maximum: number) {
 }
 
 // Caddy overwrites the incoming client address. No trust in X-Forwarded-For.
-function limits() {
+export function limits() {
   const counts = new Map<string, number>()
   let reset = 0
   return (key: string, max: number) => {
@@ -61,26 +62,8 @@ export function service(
   const plan = cfg.enableChatGPT ? new Plan(library, keys?.openai) : undefined
   const limit = limits()
   const host = new URL(cfg.origin).host
-  let activeAI = 0
-  const callback =
-    plan &&
-    createServer(options, (req, res) => {
-      res.setHeader('Cache-Control', 'no-store')
-      res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
-      res.setHeader('Referrer-Policy', 'no-referrer')
-      if (
-        req.method !== 'GET' ||
-        req.headers.host !== '127.0.0.1:1455' ||
-        !req.url?.startsWith('/auth/callback?') ||
-        !plan.callback(new URLSearchParams(req.url.slice('/auth/callback?'.length)))
-      ) {
-        res.writeHead(400).end('Invalid or expired sign-in.')
-        return
-      }
-      res
-        .writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
-        .end('Return to MyLexicon to check your ChatGPT connection. You can close this window.')
-    })
+  const ai = plan && aiRoutes(plan, limit)
+  const callback = ai?.callback
   async function route(req: IncomingMessage, res: ServerResponse) {
     const url = req.url ?? ''
     const path = url.split('?')[0]
@@ -141,40 +124,107 @@ export function service(
         if (body.subject !== session.subject) throw new RequestError(403, 'Wrong library owner.')
         return library.sync(body)
     }
-    if (plan) {
-      switch (path) {
-        case '/api/ai/start':
-          limit('start', 6)
-          return plan.start(session, body.clientId)
-        case '/api/ai/cancel':
-          plan.cancel(session)
-          return { ok: true }
-        case '/api/ai/finish':
-          return plan.finish(session)
-        case '/api/ai/disconnect':
-          return plan.disconnect()
-        case '/api/ai/models':
-        case '/api/ai/lookup': {
-          limit('ai', 30)
-          if (activeAI >= 3) throw new RequestError(429, 'Wait for a previous lookup to finish.')
-          const controller = new AbortController()
-          res.once('close', () => controller.abort())
-          activeAI++
-          try {
-            return await plan.request(
-              path.endsWith('models') ? 'models' : 'lookup',
-              body,
-              controller.signal,
-            )
-          } finally {
-            activeAI--
-          }
+    if (ai) return ai.route(req, res, path, session, body)
+    throw new RequestError(404, 'Unavailable.')
+  }
+  const api = createServer(options, jsonHandler(route))
+  return {
+    api,
+    callback,
+    close: async () => {
+      for (const server of [api, callback])
+        if (server?.listening) {
+          server.close()
+          server.closeAllConnections()
+        }
+      await plan?.disconnect()
+      library.close()
+    },
+  }
+}
+
+export function aiRoutes(plan: Plan, limit: ReturnType<typeof limits>) {
+  let activeAI = 0
+  const callback = createServer(options, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    if (
+      req.method !== 'GET' ||
+      req.headers.host !== '127.0.0.1:1455' ||
+      !req.url?.startsWith('/auth/callback?') ||
+      !plan.callback(new URLSearchParams(req.url.slice('/auth/callback?'.length)))
+    ) {
+      res.writeHead(400).end('Invalid or expired sign-in.')
+      return
+    }
+    res
+      .writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
+      .end('Return to MyLexicon to check your ChatGPT connection. You can close this window.')
+  })
+  async function route(
+    req: IncomingMessage,
+    res: ServerResponse,
+    path: string,
+    session: OwnerSession,
+    body: Record<string, unknown>,
+  ) {
+    switch (path) {
+      case '/api/ai/start':
+        limit('start', 6)
+        return plan.start(session, body.clientId)
+      case '/api/ai/cancel':
+        plan.cancel(session)
+        return { ok: true }
+      case '/api/ai/finish':
+        return plan.finish(session)
+      case '/api/ai/disconnect':
+        return plan.disconnect()
+      case '/api/ai/models':
+      case '/api/ai/lookup': {
+        limit('ai', 30)
+        if (activeAI >= 3) throw new RequestError(429, 'Wait for a previous lookup to finish.')
+        const controller = new AbortController()
+        res.once('close', () => controller.abort())
+        const stream = path === '/api/ai/lookup' && req.headers.accept === 'text/event-stream'
+        const preview = (value: LookupPreview) => {
+          if (controller.signal.aborted) return
+          res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+          res.setHeader('Cache-Control', 'private, no-store, no-transform')
+          res.write('event: preview\ndata: ' + JSON.stringify(value) + '\n\n')
+        }
+        activeAI++
+        try {
+          const result = await plan.request(
+            path.endsWith('models') ? 'models' : 'lookup',
+            body,
+            controller.signal,
+            stream ? preview : undefined,
+          )
+          // Keep JSON for existing browsers and models that omit text deltas.
+          if (res.headersSent) res.end('event: complete\ndata: ' + JSON.stringify(result) + '\n\n')
+          return result
+        } catch (error) {
+          if (!res.headersSent) throw error
+          const failure =
+            error instanceof PlanError
+              ? { error: error.message, status: error.status, disconnected: error.status === 401 }
+              : { error: 'Lookup interrupted. Nothing was saved.', status: 502 }
+          res.end('event: failure\ndata: ' + JSON.stringify(failure) + '\n\n')
+        } finally {
+          activeAI--
         }
       }
     }
     throw new RequestError(404, 'Unavailable.')
   }
-  const api = createServer(options, (req, res) => {
+  return { callback, route }
+}
+
+export function jsonHandler(
+  route: (req: IncomingMessage, res: ServerResponse) => Promise<unknown>,
+) {
+  return (req: IncomingMessage, res: ServerResponse) => {
     res.setHeader('Content-Type', 'application/json')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Cache-Control', 'private, no-store')
@@ -196,18 +246,5 @@ export function service(
             .end(JSON.stringify({ error: error.message }))
         } else res.writeHead(500).end(JSON.stringify({ error: 'Request failed. Please retry.' }))
       })
-  })
-  return {
-    api,
-    callback,
-    close: async () => {
-      for (const server of [api, callback])
-        if (server?.listening) {
-          server.close()
-          server.closeAllConnections()
-        }
-      await plan?.disconnect()
-      library.close()
-    },
   }
 }

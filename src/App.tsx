@@ -42,11 +42,11 @@ import {
   repairSentenceVersions,
   subscribeToChanges,
 } from './data/storage'
-import { localPreview, type Account } from './data/api'
+import { localAI, localPreview, type Account } from './data/api'
 import { syncLibrary } from './data/sync'
 import { AccountGate } from './components/AccountGate'
 import { canConnect, connectionHint, lookupAI } from './ai/providerClient'
-import { initialProfile, providers } from './ai/providerConfig'
+import { initialProfile, sourceLabel } from './ai/providerConfig'
 import { createCaptureService } from './capture/service'
 import { listenForCapture } from './capture/bridge'
 import { Revisit } from './components/Revisit'
@@ -184,7 +184,7 @@ export function EntryCard({
       {entry.data.source && (
         <details className="entry-source">
           <summary>
-            AI generated · {providers[entry.data.source.plan ?? entry.data.source.provider].label}
+            AI generated · {sourceLabel(entry.data.source.plan ?? entry.data.source.provider)}
           </summary>
           <p>Original query: {entry.data.source.query}</p>
           <p>
@@ -582,7 +582,7 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
         <div className="sidebar-foot">
           <div className={'status-dot ' + (localPreview ? '' : 'connected')} />
           <div>
-            <b>{localPreview ? 'Local preview' : 'Private library'}</b>
+            <b>{localAI ? 'Local AI testing' : localPreview ? 'Local preview' : 'Private library'}</b>
             <small>{account.email}</small>
           </div>
         </div>

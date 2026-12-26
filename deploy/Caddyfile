@@ -3,7 +3,7 @@ MYLEXICON_DOMAIN {
 	header {
 		-Server
 		Strict-Transport-Security "max-age=15552000"
-		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://api.openai.com https://api.deepseek.com https://openrouter.ai https://generativelanguage.googleapis.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'; worker-src 'self'"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://api.deepseek.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'; worker-src 'self'"
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"

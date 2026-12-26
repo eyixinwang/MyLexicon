@@ -2,7 +2,6 @@ import { isProvider, type Provider, type AIProfile } from '../ai/providerConfig'
 import { unwrap, openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type { Operation } from '../domain/model'
 import { planSentenceVersionRepairs } from '../domain/sentenceVersions'
-import { DEFAULT_GEMINI_MODEL } from '../ai/models'
 
 interface StoredOperation {
   id: string
@@ -200,8 +199,7 @@ const keys = new Map<Provider, string>()
 export function forgetKeys() {
   keys.clear()
 }
-const modelSlot = (provider: Provider) =>
-  provider === 'gemini' ? 'geminiModel' : provider + 'Model'
+const modelSlot = (provider: Provider) => provider + 'Model'
 
 // Model preferences persist locally. Optional API keys exist only in this tab.
 export async function readAIProfile(select?: Provider): Promise<AIProfile> {
@@ -215,7 +213,7 @@ export async function readAIProfile(select?: Provider): Promise<AIProfile> {
   return {
     provider,
     key: key ?? '',
-    model: model ?? (provider === 'gemini' ? DEFAULT_GEMINI_MODEL : ''),
+    model: model ?? '',
   }
 }
 

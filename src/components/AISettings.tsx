@@ -1,7 +1,7 @@
 import { useState, useEffect, useSyncExternalStore } from 'react'
 import { chatGPTSession, subscribeChatGPT } from '../ai/chatgpt/client'
 import { ChatGPTConnection } from './ChatGPTConnection'
-import { providers, suggestProvider, type AIProfile, type Provider } from '../ai/providerConfig'
+import { providers, unsupportedKey, type AIProfile, type Provider } from '../ai/providerConfig'
 import { canConnect, loadModels } from '../ai/providerClient'
 import { readAIProfile, saveAIKey, saveAIModel } from '../data/storage'
 
@@ -24,8 +24,7 @@ export function AISettings({
   const plan = provider === 'chatgpt'
   const session = useSyncExternalStore(subscribeChatGPT, chatGPTSession)
   const config = providers[provider]
-  const hint = suggestProvider(input)
-  const mismatch = hint && hint !== provider
+  const mismatch = unsupportedKey(input)
   const connected = canConnect(profile)
   useEffect(() => {
     const abort = new AbortController()
@@ -128,16 +127,9 @@ export function AISettings({
                 onChange={(e) => setInput(e.target.value)}
               />
             </label>
-            {input.trim() && (
-              <p className="helper">
-                {hint
-                  ? 'This key looks like a ' + providers[hint].label + ' key.'
-                  : 'This key format is ambiguous. Confirm the provider above.'}
-                {mismatch && ' Select that provider before using this key.'}
-              </p>
-            )}
+            {mismatch && <p className="helper">Use a DeepSeek API key here.</p>}
             <div className="button-row">
-              <button className="button primary" disabled={!input.trim() || !!mismatch}>
+              <button className="button primary" disabled={!input.trim() || mismatch}>
                 Use key for {config.label}
               </button>
               {key && (
@@ -149,7 +141,7 @@ export function AISettings({
           </form>
         )}
         {(!plan || connected) && (
-          <div className="gemini-model-picker">
+          <div className="ai-model-picker">
             <label className="field">
               AI model
               <select
@@ -177,7 +169,7 @@ export function AISettings({
                 ))}
               </select>
             </label>
-            <div className="gemini-model-actions">
+            <div className="ai-model-actions">
               <span role="status">
                 {loading
                   ? 'Loading models…'
@@ -206,7 +198,7 @@ export function AISettings({
               <p className="helper">{models.find((m) => m.name === model)?.description}</p>
             )}
             {models.length > 0 && (
-              <details className="gemini-model-catalog">
+              <details className="ai-model-catalog">
                 <summary>All {models.length} available models</summary>
                 <ul>
                   {models.map((m) => (

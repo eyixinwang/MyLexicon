@@ -5,6 +5,7 @@ import {
   connectChatGPT,
   disconnectChatGPT,
 } from '../ai/chatgpt/client'
+import { localAI } from '../data/api'
 import { providers } from '../ai/providerConfig'
 
 export function ChatGPTConnection() {
@@ -53,8 +54,10 @@ export function ChatGPTConnection() {
       </div>
       {status.email ? (
         <p className="helper">
-          Connected for your devices until disconnected, revoked or the server restarts. New lookups
-          and captures use your plan or enabled credits.
+          {localAI
+            ? 'Connected to this local process. Stopping it ends the session.'
+            : 'Connected for your devices until disconnected, revoked or the server restarts.'}{' '}
+          New lookups and captures use your plan or enabled credits.
         </p>
       ) : (
         <>
@@ -75,19 +78,29 @@ export function ChatGPTConnection() {
               </select>
             </label>
           )}
-          <p className="helper">
-            Connect once from a computer. Start the SSH tunnel for port 1455 first. You can close it
-            after sign-in and use your plan on your phone.
-          </p>
-          <details className="helper">
-            <summary>How to connect</summary>In a terminal on this computer, replace the SSH
-            destination with your server login and run
-            <code className="service-address">
-              ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:1455:127.0.0.1:1455 ubuntu@YOUR_VM_IP
-            </code>
-            Keep the terminal open during sign-in. Tokens stay in server memory. MyLexicon stores
-            registration identifiers for subsequent sign-ins.
-          </details>
+          {localAI ? (
+            <p className="helper">
+              Sign in on this Mac. Keep port 1455 free of SSH tunnels. Lookups use your ChatGPT plan
+              or enabled credits.
+            </p>
+          ) : (
+            <>
+              <p className="helper">
+                Connect once from a computer. Start the SSH tunnel for port 1455 first. You can
+                close it after sign-in and use your plan on your phone.
+              </p>
+              <details className="helper">
+                <summary>How to connect</summary>In a terminal on this computer, replace the SSH
+                destination with your server login and run
+                <code className="service-address">
+                  ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:1455:127.0.0.1:1455
+                  ubuntu@YOUR_VM_IP
+                </code>
+                Keep the terminal open during sign-in. Tokens stay in server memory. MyLexicon
+                stores registration identifiers for subsequent sign-ins.
+              </details>
+            </>
+          )}
         </>
       )}
       <div className="button-row">
@@ -103,7 +116,11 @@ export function ChatGPTConnection() {
             disabled={busy}
             onClick={toggle}
           >
-            {status.email ? 'Disconnect on all devices' : 'Continue with ChatGPT'}
+            {status.email
+              ? localAI
+                ? 'Disconnect locally'
+                : 'Disconnect on all devices'
+              : 'Continue with ChatGPT'}
           </button>
         )}
         <a href={providers.chatgpt.pricing} target="_blank" rel="noreferrer">

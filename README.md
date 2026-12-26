@@ -16,6 +16,17 @@ The Vite preview at http://127.0.0.1:5173 is local-only. It uses its own browser
 
 `npm run build` type-checks the project and creates `dist/web` and `dist/api/main.js`. Only the web directory is public. `npm run release` also prepares the Ubuntu installer archive at `dist/mylexicon.tar.gz`. On the VM the installer configures the capture extension for the exact domain, regenerates the service worker and installs systemd services. No package installation from npm is required on the VM.
 
+## Local ChatGPT testing
+
+Run `npm run dev:ai` on the Mac and open http://127.0.0.1:5173/. Both local modes use this address and browser library. Stop one with Ctrl+C before starting the other. Local AI has no Google login or Oracle sync routes. The tab that starts ChatGPT sign-in keeps a random session key across reloads. If you close that tab while connected, restart the command and sign in again.
+
+1. Close any SSH tunnel or other sign-in listener using local port 1455. Leave the Oracle service running.
+2. Under **Settings → AI provider**, choose **ChatGPT subscription** and **Continue with ChatGPT**. Authorize plan usage in the popup, return to the app and choose a model. Real queries use your account’s plan allowance or enabled credits.
+3. Edit the [Markdown instructions](src/ai/prompts/README.md) and save. The next AI lookup loads the updated instructions. Use an unsaved query and discard the draft to compare repeated runs. A page reload may clear an unsaved draft. The server session stays active.
+4. Use **Disconnect locally** to disconnect or press Ctrl+C to stop. On a new run, reload the page and sign in again.
+
+Entries and model preferences stay in this browser at the local address. The process holds ChatGPT tokens in memory and stores a separate host ID and registration metadata in `.state/development/ai.db`. Keep this database separate from Oracle. If testing browser capture, point the extension at `http://127.0.0.1:5173/` and keep the unlocked tab open.
+
 ## Ubuntu installation
 
 Use a dedicated Ubuntu VM with Caddy, curl and xz-utils. Point a hostname at the VM and register `https://YOUR_HOST/api/auth/callback` as the Google web client redirect URI. Copy the release archive to the VM. It contains no personal library.
@@ -76,7 +87,9 @@ python3 -B deploy/test_update.py
 
 ## AI and capture
 
-Saved matches are checked first. Review new AI answers before saving. Under **Settings → AI provider**, choose ChatGPT subscription if enabled, or supply a Gemini, OpenAI API, DeepSeek or OpenRouter key for this tab. Select a compatible model. Key-based requests go directly from the browser to that provider. The app never falls back to another provider or billing method.
+Edit the [AI instructions and response field descriptions](src/ai/prompts/README.md) in Markdown.
+
+Saved matches are checked first. Review new AI answers before saving. Under **Settings → AI provider**, choose ChatGPT subscription if enabled, or supply a DeepSeek API key for this tab. Select a compatible model. Key-based requests go directly from the browser to that provider. The app never falls back to another provider or billing method.
 
 The optional ChatGPT connection is shared only between the owner's authorized devices. Initial sign-in uses a temporary SSH tunnel. The server renews the grant on demand while running. **Disconnect on all devices** clears it and attempts revocation. Server restarts require fresh sign-in. Check [eligibility](https://developers.openai.com/siwc/quickstart) and [self-hosted VM requirements](https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms) before setting `ENABLE_CHATGPT=true`. Restart the service after changing configuration. During sign-in, forward local `127.0.0.1:1455` on the browser computer to `127.0.0.1:1455` on the VM over SSH.
 
