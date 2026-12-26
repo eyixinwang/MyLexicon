@@ -2,6 +2,28 @@
 
 A single-owner English–Chinese vocabulary app with browser capture, offline edits, revision history, conflict resolution and spaced repetition. A self-managed Linux VM serves the browser app and a private API. No GitHub Pages, Drive API, browser-to-Mac pairing or VPN is needed.
 
+## Sign in to ChatGPT for Oracle from your Mac
+
+Use this for the first connection, an account switch or a prompt to reconnect. If the website already shows the right account as **Connected**, you can use MyLexicon on your phone or computer without running the helper.
+
+1. Stop `npm run dev:ai` and any existing SSH tunnel using port 1455. Leave Oracle running.
+2. Double-click **Connect MyLexicon.command** in the project folder, or run these commands in Mac Terminal.
+
+   ```bash
+   cd ~/Projects/MyLexicon
+   npm run chatgpt:connect
+   ```
+
+3. Keep Terminal open. The helper starts a temporary SSH tunnel and opens [MyLexicon Settings](https://mylexicon.ethanyxw.dev/?view=settings). Sign in with your Google owner account if prompted.
+4. On the same Mac, open **Settings → AI provider → ChatGPT subscription**. To reconnect, select the saved account. To change accounts, choose **Switch account** if connected, then select a saved account or **Add another account or workspace**.
+5. Select **Continue with ChatGPT**, allow the popup and authorize plan usage. Return to MyLexicon and check the connected email. The helper closes the tunnel automatically after sign-in. It also stops after ten minutes or when you press Ctrl+C.
+
+**Persistent** means Oracle can renew access after a restart. If you see **Session only**, follow [Persistent ChatGPT on Oracle](#persistent-chatgpt-on-oracle) once to enable encrypted storage.
+
+The helper expects one `backups/oracle-ssh-key-*.key` and defaults to `ubuntu@mylexicon.ethanyxw.dev`. To override these, export `MYLEXICON_SSH_KEY` and `MYLEXICON_SSH_TARGET` in the same terminal before running the command. If the browser reports that 127.0.0.1 refused the connection, cancel sign-in and restart the helper. Wait for **Tunnel ready** before retrying. Keep port 1455 private.
+
+For a separate development session on your Mac, see [Local ChatGPT testing](#local-chatgpt-testing).
+
 ## Development
 
 Use a maintained Node.js 24 or newer and npm. On your development computer run
@@ -52,7 +74,7 @@ This optional setup targets the existing installation at `mylexicon.ethanyxw.dev
 bash deploy/enable-updates.sh /path/to/private.key ubuntu@VM_HOST
 ```
 
-4. Verify the site and sync. Web-only updates keep the API running. If the compiled backend changes, the updater restarts it. Sign back into Google and reconnect ChatGPT through the SSH tunnel if enabled.
+4. Verify the site and sync. Web-only updates keep the API running. If the compiled backend changes, the updater restarts it. Sign back into Google. A persistent ChatGPT connection renews on demand. Session-only connections need another sign-in.
 
 ### Inspect and recover
 
@@ -82,8 +104,39 @@ python3 -B deploy/test_update.py
 - **Owner sign-in** uses Google OpenID Connect with the `openid email` scopes. The server verifies the ID token and configured owner, then binds the database to the stable Google subject. Cookies expire in seven days at most. Sessions also end on logout or process restart.
 - **Library** changes go to IndexedDB immediately. MyLexicon sends pending changes to SQLite after edits, when the app opens, on reconnect, on becoming visible and once a minute while visible. Settings includes **Sync now**. Each change has an immutable ID. Replays are safe and simultaneous edits remain visible under **Conflicts**.
 - **Offline use** works inside an already unlocked tab until sign-in expires. Reopening the app requires online authentication. Signing out clears the app session and tab keys. Downloaded records stay on the device, including any pending edits. Use a trusted browser with a device lock. Clear site data only after exporting and checking sync.
-- **Server metadata** includes the owner subject, change IDs, sync checkpoints and optional ChatGPT registration identifiers. Entries can include saved page titles, addresses, reading context and AI provenance. Deleted and edited versions remain in the history. Model and display preferences stay on each device.
+- **Server metadata** includes the owner subject, change IDs, sync checkpoints and optional ChatGPT registration identifiers, account numbers and email labels. Entries can include saved page titles, addresses, reading context and AI provenance. Deleted and edited versions remain in the history. Model and display preferences stay on each device.
 - **Library storage** uses `.state/lexicon.db` for the local API and `/var/lib/mylexicon/lexicon.db` under systemd. The development preview uses separate browser storage. Keep manual JSON exports private. No scheduled backup runs.
+
+## Glance on iPhone
+
+Glance displays English and Chinese together on a large or medium Home Screen widget. It cycles through synced Library and Revisit entries in stable ID order, including entries outside Review. It skips deleted, conflicting and blank English entries. If the Chinese meaning is missing, Glance says so. Long entries may be shortened. Neither viewing nor skipping records a rating.
+
+The large widget shows the domain, speaking or writing classification, and typical situations from saved register and usage guidance. MyLexicon does not measure usage frequency. For words and phrases it adds the part of speech, UK and US IPA (or a legacy pronunciation), and the shortest distinct English example with its paired translation when space allows. Sentences have more room for the translation. The medium layout stays compact.
+
+Missing details are skipped. Edit the saved entry to fill them in. New lookups request a typical setting and short examples. The widget makes no AI requests and leaves existing records unchanged.
+
+- Tap **↻ Next** to advance without leaving the Home Screen. The widget uses the local batch when available and schedules the next automatic change about 30 minutes later. This [interactive button](https://scriptable.app/docs/reference/widgetstack/) requires iOS 17 or later and a version of Scriptable with widget actions.
+- Tap elsewhere on the card to open the full saved entry in MyLexicon. The URL fragment contains the encoded record ID. It carries no credential. The browser requires owner sign-in and uses tab storage for up to five minutes to return to the entry after login. A moved or edited record opens in its current form. Deleted records and conflicts show an explanation.
+
+### Set up
+
+1. Deploy the web app and API from the same release. No new environment variables are needed. Local Vite previews have no widget feed.
+2. On your iPhone, install [Scriptable](https://apps.apple.com/app/id1405459188). Sign in to your deployed MyLexicon site in Safari. Under **Settings → iPhone widget**, tap **Copy script**. Paste it into a new Scriptable script named **MyLexicon** and save it.
+3. Back in Settings, tap **Create token**, then **Copy token**. Run the script in Scriptable, verify the site address and paste the token into the secure prompt. Check the preview and hide the token in Settings. If you leave Settings before copying it, revoke the old token and create another.
+4. Add a **large** Scriptable widget to the Home Screen. Edit the widget and select the **MyLexicon** script. Run the script inside Scriptable for **Refresh and preview**, **Replace token** or **Forget this phone**.
+
+To upgrade, update Scriptable and paste the latest script from Settings over your existing script. Save it, choose **Refresh and preview** and add a large widget if you previously used medium. You can keep your existing token. Keep the token out of the script, widget parameters and URLs.
+
+### Refresh and privacy
+
+- Glance requests a change about every 30 minutes. [iOS controls refresh timing](https://scriptable.app/docs/reference/listwidget/). The script caches up to 48 entries in Scriptable’s local library directory. After four hours it requests a new batch starting after the displayed entry. An empty library is checked again on the next rotation. A failed download can use a batch less than 24 hours old. iOS may continue displaying the last snapshot until the script runs again.
+- One read-only token stays active across browser sign-outs and server restarts until revoked. The server stores its digest in SQLite. Scriptable stores the token in [Keychain](https://scriptable.app/docs/reference/keychain/). Use only trusted scripts and devices. Anyone with the token can read the feed, and anyone looking at your Home Screen may see saved text.
+- **Revoke token** stops new downloads on every phone. The script clears local data when the server rejects the token. To remove data immediately, choose **Forget this phone** in Scriptable and remove the Home Screen widget. Revoke separately in MyLexicon. Removing a widget alone leaves its credentials in place.
+- The feed accepts a bearer token only at `GET /api/widget/entries`. The optional `X-Widget-After` header carries the last displayed cursor. Existing tokens can read the expanded feed after deployment. Both widget sizes cache the same batch with the cursor, English and Chinese excerpts, entry type, collection and the learning details above. The feed excludes free-form context, captured passages, source URLs, private notes, history and AI access. Browser captures also omit the passage-specific usage explanation. Review saved examples and usage guidance before displaying them on a shared screen.
+
+### Check on an iPhone
+
+With at least two synced entries, press **Next** on the Home Screen and verify the card changes in place. Tap the new card and verify that the displayed record opens, including after Google sign-in. Check **Next** in airplane mode while the cache is fresh. Reconnect, revoke the token in Settings and use **Refresh and preview** to confirm the access-ended message. Create a fresh token to reconnect. Automated tests use mock Scriptable objects and a temporary server database.
 
 ## AI and capture
 
@@ -91,7 +144,30 @@ Edit the [AI instructions and response field descriptions](src/ai/prompts/README
 
 Saved matches are checked first. Review new AI answers before saving. Under **Settings → AI provider**, choose ChatGPT subscription if enabled, or supply a DeepSeek API key for this tab. Select a compatible model. Key-based requests go directly from the browser to that provider. The app never falls back to another provider or billing method.
 
-The optional ChatGPT connection is shared only between the owner's authorized devices. Initial sign-in uses a temporary SSH tunnel. The server renews the grant on demand while running. **Disconnect on all devices** clears it and attempts revocation. Server restarts require fresh sign-in. Check [eligibility](https://developers.openai.com/siwc/quickstart) and [self-hosted VM requirements](https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms) before setting `ENABLE_CHATGPT=true`. Restart the service after changing configuration. During sign-in, forward local `127.0.0.1:1455` on the browser computer to `127.0.0.1:1455` on the VM over SSH.
+The ChatGPT connection is shared across the owner's Google-authorized devices. Check [eligibility](https://developers.openai.com/siwc/quickstart) and [self-hosted VM requirements](https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms). Set `ENABLE_CHATGPT=true` in `/etc/mylexicon/server.env` and restart the service. By default the grant is memory-only. Local development always uses a separate memory-only grant.
+
+### Persistent ChatGPT on Oracle
+
+1. Deploy the new backend and web app through the existing updater. Wait until GitHub Actions succeeds and the VM has picked up the release. The updater does not install systemd configuration.
+2. On your Mac, from this checkout, set the two shell variables below. Use your existing verified SSH host and actual key path. Keep the private key on the Mac. The activation command runs a local script as root on the VM and restarts MyLexicon, ending current Google sessions.
+
+```bash
+export MYLEXICON_SSH_TARGET=ubuntu@mylexicon.ethanyxw.dev
+export MYLEXICON_SSH_KEY="$PWD/backups/your-private-key.key"
+ssh -i "$MYLEXICON_SSH_KEY" "$MYLEXICON_SSH_TARGET" 'sudo -n bash -s' < deploy/enable-chatgpt.sh
+```
+
+3. Follow [Sign in to ChatGPT for Oracle from your Mac](#sign-in-to-chatgpt-for-oracle-from-your-mac). Verify **Persistent** in Settings before authorizing.
+4. Verify permissions and restart once. Sign back into Google, open AI settings and refresh the model list. Confirm it loads without a ChatGPT login or tunnel.
+
+```bash
+ssh -i "$MYLEXICON_SSH_KEY" "$MYLEXICON_SSH_TARGET" \
+  'sudo stat -c "%a %U:%G %n" /etc/mylexicon/chatgpt.key /var/lib/mylexicon/chatgpt.enc && sudo systemctl restart mylexicon'
+```
+
+Expect mode 600 on both files, owned by root and mylexicon respectively. The root-only random key reaches the service through systemd LoadCredential. The AES-256-GCM file holds the current refresh token and account metadata, bound to the instance, origin and Google owner. Access tokens stay in memory. Keep both files out of releases, logs and library exports. Protect VM snapshots too. A compromised service or root account could still use the credentials.
+
+The service refreshes on demand and atomically replaces the encrypted record. A revoked or expired session requires another sign-in. **Disconnect on all devices** removes the local credential and attempts remote revocation. If revocation fails, disconnect MyLexicon in ChatGPT settings. To disable persistence, disconnect first, then remove only `/etc/systemd/system/mylexicon.service.d/chatgpt.conf` and run `sudo systemctl daemon-reload && sudo systemctl restart mylexicon`. Keep the original key. If storage cannot be opened, verify the key, domain and owner configuration before trying to reset anything. Never print the key or credential contents.
 
 Download the browser extension from your deployed site's Settings. Keep MyLexicon open in the same browser profile. Select text on a page, then use **Explain in Chinese · MyLexicon**. Only the selection and a short surrounding passage go to the chosen AI provider. Saving adds the item to Revisit. See [extension instructions](extension/README.md).
 
@@ -100,7 +176,8 @@ Download the browser extension from your deployed site's Settings. Keep MyLexico
 | Area | Files |
 | --- | --- |
 | Owner authentication and request limits | `src/server/identity.ts`, `src/server/service.ts` |
+| Glance widget, feed and setup | `widget/MyLexicon.js`, `src/server/widget.ts`, `src/components/WidgetSettings.tsx` |
 | SQLite, conflict-safe sync and local storage | `src/server/database.ts`, `src/data/`, `src/domain/` |
-| Subscription connection | `src/server/plan.ts`, `src/ai/chatgpt/` |
+| Subscription connection | `src/server/plan.ts`, `src/server/planStore.ts`, `src/ai/chatgpt/` |
 | Browser capture | `src/capture/`, `extension/` |
 | HTTPS and installation | `deploy/`, `scripts/release.mjs` |

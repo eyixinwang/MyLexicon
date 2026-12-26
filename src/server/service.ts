@@ -6,6 +6,7 @@ import type { LookupPreview } from '../ai/chatgpt/preview'
 import { Library, RequestError } from './database'
 import { clearLogin, clearSession, Identity, type Config, type OwnerSession } from './identity'
 import { Plan } from './plan'
+import { createWidgetToken, revokeWidgetToken, widgetFeed, widgetStatus } from './widget'
 
 const options = {
   requestTimeout: 20000,
@@ -56,10 +57,18 @@ export function service(
   cfg: Config,
   file: string,
   keys?: { google: JWTVerifyGetKey; openai: JWTVerifyGetKey },
+  storage?: { file: string; key?: Buffer },
 ) {
   const library = new Library(file)
   const identity = new Identity(cfg, keys?.google)
-  const plan = cfg.enableChatGPT ? new Plan(library, keys?.openai) : undefined
+  const plan = cfg.enableChatGPT
+    ? new Plan(
+        library,
+        keys?.openai,
+        undefined,
+        storage && { ...storage, origin: cfg.origin, owner: cfg.ownerEmail },
+      )
+    : undefined
   const limit = limits()
   const host = new URL(cfg.origin).host
   const ai = plan && aiRoutes(plan, limit)
@@ -75,6 +84,14 @@ export function service(
       !isIP(ip)
     )
       throw new RequestError(403, 'Invalid request origin.')
+    if (url === '/api/widget/entries' && req.method === 'GET') {
+      limit('widget:' + ip, 12)
+      return widgetFeed(
+        library,
+        req.headers.authorization,
+        req.headers['x-widget-after']?.toString(),
+      )
+    }
     if (path === '/api/auth/callback' && req.method === 'GET') {
       limit('login:' + ip, 30)
       let target = '/?signin=failed'
@@ -115,6 +132,12 @@ export function service(
           until: session.until,
           plan: plan?.status() ?? { enabled: false, registrations: [] },
         }
+      case '/api/widget/status':
+        return widgetStatus(library)
+      case '/api/widget/create':
+        return createWidgetToken(library)
+      case '/api/widget/revoke':
+        return revokeWidgetToken(library)
       case '/api/logout':
         plan?.cancel(session)
         identity.logout(req)
@@ -137,7 +160,7 @@ export function service(
           server.close()
           server.closeAllConnections()
         }
-      await plan?.disconnect()
+      await plan?.shutdown()
       library.close()
     },
   }
@@ -149,6 +172,17 @@ export function aiRoutes(plan: Plan, limit: ReturnType<typeof limits>) {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
     res.setHeader('Referrer-Policy', 'no-referrer')
+    // Only the loopback SSH helper can poll this. Never return identity or OAuth data.
+    if (
+      req.method === 'GET' &&
+      req.headers.host === '127.0.0.1:1455' &&
+      req.url === '/helper/status' &&
+      !req.headers.origin
+    ) {
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({ mylexicon: true, completed: plan.completed }))
+      return
+    }
     if (
       req.method !== 'GET' ||
       req.headers.host !== '127.0.0.1:1455' ||

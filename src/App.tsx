@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EntryEditor } from './components/EntryEditor'
 import { AIQuery } from './components/AIQuery'
 import { AISettings } from './components/AISettings'
+import { WidgetSettings } from './components/WidgetSettings'
 import { TranslationAlternatives } from './components/TranslationAlternatives'
 import { EntryPronunciation } from './components/EntryPronunciation'
 import { EntryVersions } from './components/EntryVersions'
@@ -44,6 +45,7 @@ import {
 } from './data/storage'
 import { localAI, localPreview, type Account } from './data/api'
 import { syncLibrary } from './data/sync'
+import { linkedEntryId } from './data/entryLink'
 import { AccountGate } from './components/AccountGate'
 import { canConnect, connectionHint, lookupAI } from './ai/providerClient'
 import { initialProfile, sourceLabel } from './ai/providerConfig'
@@ -229,8 +231,14 @@ export default function App() {
 }
 
 function Workspace({ account, logout }: { account: Account; logout: () => Promise<void> }) {
-  const [page, setPage] = useState<Page>(() =>
-    new URLSearchParams(window.location.search).get('view') === 'revisit' ? 'revisit' : 'lookup',
+  const [section, setSection] = useState<Page>(() => {
+    const view = new URLSearchParams(window.location.search).get('view')
+    return view === 'revisit' || view === 'settings' ? view : 'lookup'
+  })
+  const [linkedId, setLinkedId] = useState(() => linkedEntryId(location.hash))
+  const page = linkedId === undefined ? section : 'entry'
+  const [syncState, setSyncState] = useState<'pending' | 'done' | 'failed'>(
+    localPreview ? 'done' : 'pending',
   )
   const [operations, setOperations] = useState<Awaited<ReturnType<typeof getOperations>>>([])
   const [ready, setReady] = useState(false)
@@ -246,6 +254,23 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
   const [libraryView, setLibraryView] = useState<LibraryViewMode>(readLibraryView)
   const [profile, setProfile] = useState(initialProfile)
   const [editor, setEditor] = useState<EditorState>(null)
+  useEffect(() => {
+    function followLink() {
+      setLinkedId(linkedEntryId(location.hash))
+      setEditor(null)
+      window.scrollTo(0, 0)
+    }
+    window.addEventListener('hashchange', followLink)
+    return () => window.removeEventListener('hashchange', followLink)
+  }, [])
+
+  function setPage(next: Page) {
+    if (linkedId !== undefined) {
+      history.replaceState(null, '', location.pathname + location.search)
+      setLinkedId(undefined)
+    }
+    setSection(next)
+  }
   const [revealed, setRevealed] = useState(false)
   const [reviewIndex, setReviewIndex] = useState(0)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -297,6 +322,8 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
   }, [refresh])
 
   const library = useMemo(() => deriveLibrary(operations), [operations])
+  const linkedEntry = linkedId ? library.entries.find((entry) => entry.id === linkedId) : undefined
+  const linkedConflict = linkedId && library.conflicts.some((item) => item.entryId === linkedId)
   const libraryEntries = useMemo(
     () => library.entries.filter((entry) => !isRevisitEntry(entry.data)),
     [library],
@@ -321,6 +348,7 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
       const { signal } = lifetime.current
       if (localPreview || signal.aborted) return
       if (!navigator.onLine) {
+        setSyncState('failed')
         if (manual) setError('You are offline. Changes will sync when you reconnect.')
         return
       }
@@ -337,12 +365,16 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
           if (signal.aborted) return
           await refresh()
         } while (syncAgain.current)
+        setSyncState('done')
         if (manual) {
           setMessage('Your library is up to date.')
           setError('')
         }
       } catch (reason) {
-        if (!signal.aborted) setError(errorText(reason))
+        if (!signal.aborted) {
+          setSyncState('failed')
+          setError(errorText(reason))
+        }
       } finally {
         setSyncing(false)
         syncBusy.current = false
@@ -625,6 +657,85 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
           </div>
         )}
         <div className="content">
+          {page === 'entry' && (
+            <section className="linked-entry" aria-label="Saved entry">
+              {linkedId && syncState === 'pending' ? (
+                <p role="status">Loading the latest entry…</p>
+              ) : linkedEntry ? (
+                <>
+                  <EntryCard
+                    key={linkedEntry.id}
+                    entry={linkedEntry}
+                    onEdit={() => setEditor({ entry: linkedEntry })}
+                    onDelete={() => void removeEntry(linkedEntry)}
+                  />
+                  <div className="button-row">
+                    {isRevisitEntry(linkedEntry.data) ? (
+                      <>
+                        <button
+                          className="button primary"
+                          onClick={() => void finishRevisit(linkedEntry, true)}
+                        >
+                          Start practice
+                        </button>
+                        <button
+                          className="button secondary"
+                          onClick={() => void finishRevisit(linkedEntry, false)}
+                        >
+                          Move to Library
+                        </button>
+                        <button className="button ghost" onClick={() => setPage('revisit')}>
+                          Browse Revisit
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        className="button secondary"
+                        onClick={() => {
+                          setCategory(entryCategory(linkedEntry.data.kind))
+                          setPage('library')
+                        }}
+                      >
+                        Browse Library
+                      </button>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="empty-state">
+                  <h2>Entry unavailable</h2>
+                  <p>
+                    {!linkedId
+                      ? 'This entry link is invalid.'
+                      : syncing
+                        ? 'Checking your library…'
+                        : syncState === 'failed'
+                          ? 'Reconnect and sync to look for this entry.'
+                          : linkedConflict
+                            ? 'Resolve the conflicting versions in Settings.'
+                            : 'This entry is no longer in your library or Revisit.'}
+                  </p>
+                  {linkedConflict ? (
+                    <button className="button primary" onClick={() => setPage('settings')}>
+                      Open Settings
+                    </button>
+                  ) : linkedId && syncState === 'failed' ? (
+                    <button
+                      className="button primary"
+                      disabled={syncing}
+                      onClick={() => void runSync(true)}
+                    >
+                      Retry sync
+                    </button>
+                  ) : (
+                    <button className="button secondary" onClick={() => setPage('library')}>
+                      Browse Library
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
           {page === 'lookup' && (
             <>
               <section className="hero">
@@ -998,6 +1109,7 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                     Keep an independent backup. Browser storage can be cleared by the device.
                   </p>
                 </section>
+                <WidgetSettings />
               </div>
               <section className="conflicts-section">
                 <div className="section-heading">
