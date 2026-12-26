@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { parseOperations } from '../domain/validation'
-import type { Operation } from '../domain/model'
+import type { EntryData, Operation } from '../domain/model'
 
 export class RequestError extends Error {
   constructor(
@@ -42,6 +42,28 @@ export class Library {
     if (previous && previous !== subject)
       throw new RequestError(403, 'This library belongs to another account.')
     if (!previous) this.set('owner', subject)
+  }
+  // Match deriveLibrary's leaf rule without loading the full revision history into memory.
+  // Count tombstones too, so an unresolved edit/delete conflict stays private.
+  *widgetEntries(after: string) {
+    const current = this.db.prepare(`
+      WITH revisions AS MATERIALIZED (
+        SELECT seq, id, body ->> 'entryId' AS entry, body -> 'parents' AS parents
+        FROM changes WHERE body ->> 'type' = 'entry'
+      ), superseded AS (
+        SELECT DISTINCT entry, p.value AS parent FROM revisions, json_each(parents) p
+      )
+      SELECT r.entry, r.seq FROM revisions r
+      LEFT JOIN superseded s ON s.entry = r.entry AND s.parent = r.id
+      WHERE s.parent IS NULL
+      GROUP BY r.entry HAVING count(*) = 1
+      ORDER BY r.entry <= ?, r.entry
+    `)
+    const read = this.db.prepare('SELECT body FROM changes WHERE seq = ?')
+    for (const row of current.iterate(after)) {
+      const { value } = JSON.parse(read.get(row.seq)!.body as string) as { value: EntryData | null }
+      if (value?.text.trim()) yield { id: row.entry as string, data: value }
+    }
   }
   // Each cursor identifies one committed row, even after restoring an older backup.
   sync(body: Record<string, unknown>) {

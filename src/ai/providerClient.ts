@@ -8,7 +8,7 @@ export const canConnect = (profile: AIProfile) =>
   profile.provider === 'chatgpt' ? !!chatGPTSession() : !!profile.key
 export const connectionHint = (profile: AIProfile) =>
   profile.provider === 'chatgpt'
-    ? connectMessage
+    ? connectMessage()
     : 'Add your provider API key in MyLexicon Settings first.'
 interface ModelOption {
   name: string

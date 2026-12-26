@@ -7,7 +7,13 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { emptyEntry } from '../../domain/model'
 import { canConnect, lookupAI } from '../providerClient'
 import { authorization, exchange, generatePlanEntry } from './openai'
-import { chatGPTLookup, updateChatGPT } from './client'
+import {
+  chatGPTLookup,
+  updateChatGPT,
+  connectChatGPT,
+  needsDesktopSignIn,
+  checkSharedConnection,
+} from './client'
 
 const issuer = 'https://auth.openai.com'
 const login = 'owner@example.test'
@@ -195,4 +201,40 @@ it('never substitutes a saved key for a disconnected subscription', async () => 
     'Connect ChatGPT',
   )
   expect(fetch).not.toHaveBeenCalled()
+})
+
+it.each([
+  { userAgent: 'Mozilla/5.0 (iPhone) Mobile Safari' },
+  { userAgent: 'Mozilla/5.0 (Macintosh) Safari', platform: 'MacIntel', maxTouchPoints: 5 },
+  { userAgent: 'Mozilla/5.0 (Linux; Android 15)' },
+])(
+  'avoids starting loopback sign-in on a mobile browser and picks up the Mac session %#',
+  async (device) => {
+    vi.stubGlobal('navigator', device)
+    const open = vi.fn()
+    vi.stubGlobal('window', { open })
+    const plan = { enabled: true, email: login, registrations: [] }
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ plan }))
+      .mockResolvedValueOnce(Response.json(JSON.parse(answer)))
+    vi.stubGlobal('fetch', fetch)
+    const signal = new AbortController().signal
+    expect(needsDesktopSignIn()).toBe(true)
+    await expect(connectChatGPT('', signal)).rejects.toThrow(/on your Mac/)
+    expect(open).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+    expect(await checkSharedConnection()).toBe(true)
+    expect(await chatGPTLookup('hi', 'chosen', signal)).toMatchObject({ text: 'welcome' })
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/session', '/api/ai/lookup'])
+  },
+)
+
+it('keeps sign-in available on the Mac running the helper', () => {
+  vi.stubGlobal('navigator', {
+    userAgent: 'Mozilla/5.0 (Macintosh) Safari',
+    platform: 'MacIntel',
+    maxTouchPoints: 0,
+  })
+  expect(needsDesktopSignIn()).toBe(false)
 })

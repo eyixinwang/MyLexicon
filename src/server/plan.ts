@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { PlanStore } from './planStore'
 import { randomUUID } from 'node:crypto'
 import type { JWTVerifyGetKey } from 'jose'
 import { QUERY_LIMIT } from '../ai/entry'
@@ -27,6 +29,10 @@ type Attempt = {
 const disconnected = () => new PlanError('Reconnect ChatGPT in Settings.', 401)
 
 export class Plan {
+  completed = 0
+  private store?: PlanStore
+  private storageError = false
+  private closing = false
   private pending?: Attempt
   private grant?: Grant
   private renewing?: Promise<Grant>
@@ -37,18 +43,53 @@ export class Plan {
     private library: Library,
     private keys?: JWTVerifyGetKey,
     private loadSpec?: (reading: boolean) => Promise<ReturnType<typeof entrySpec>>,
+    private storage?: { file: string; key?: Buffer; origin: string; owner: string },
   ) {
     this.host = library.get('host') ?? 'urn:uuid:' + randomUUID()
     library.set('host', this.host)
+    if (storage) {
+      try {
+        if (!storage.key && existsSync(storage.file)) throw new Error()
+        if (library.get('owner')) this.grant = this.getStore()?.load()
+        else if (existsSync(storage.file)) throw new Error()
+      } catch {
+        this.storageError = true
+        console.error(
+          'ChatGPT storage unavailable. Check the systemd credential and owner binding.',
+        )
+      }
+    }
+  }
+  private getStore() {
+    if (this.storageError) throw new PlanError('Check ChatGPT storage on the server.', 503)
+    if (this.storage?.key && !this.store) {
+      const subject = this.library.get('owner')
+      if (!subject) throw new PlanError('Sign in to Google again.', 403)
+      const { file, key, origin, owner } = this.storage
+      this.store = new PlanStore(
+        file,
+        key,
+        JSON.stringify(['MyLexicon-v1', origin, owner, subject, this.host]),
+      )
+    }
+    return this.store
   }
   private registrations(): Registration[] {
-    return JSON.parse(this.library.get('registrations') ?? '[]')
+    const list: Registration[] = JSON.parse(this.library.get('registrations') ?? '[]')
+    return list.map((r, i) => ({ ...r, number: r.number ?? list.length - i }))
   }
   status() {
+    const saved = this.registrations()
     return {
       enabled: true,
+      ...(this.storageError && { storageError: true }),
+      ...(this.storage?.key && !this.storageError && { persistent: true }),
+      ...(saved.length && {
+        labels: saved.map((r) => [r.email, 'Account ' + r.number].filter(Boolean).join(' · ')),
+      }),
+      active: this.grant?.registration.clientId,
       email: this.grant?.email,
-      registrations: this.registrations().map((r) => r.clientId),
+      registrations: saved.map((r) => r.clientId),
     }
   }
   hasSessionOrPendingLogin() {
@@ -58,8 +99,10 @@ export class Plan {
     )
   }
   start(owner: OwnerSession, clientId: unknown) {
-    if (this.grant || this.pending?.finishing)
-      throw new RequestError(409, 'Disconnect the current ChatGPT session first.')
+    if (this.closing || this.pending?.finishing) throw new RequestError(409, 'Sign-in in progress.')
+    this.getStore()
+    if (this.grant && this.grant.registration.clientId === clientId)
+      throw new RequestError(409, 'This account is already connected.')
     const saved = this.registrations().find((r) => r.clientId === clientId)
     if (clientId && !saved) throw new RequestError(400, 'Unknown registration.')
     const login = authorization('http://127.0.0.1:1455/auth/callback', this.host, saved)
@@ -89,38 +132,77 @@ export class Plan {
         throw disconnected()
       }
       const previous = this.registrations()
-      this.library.set(
-        'registrations',
-        JSON.stringify([
-          grant.registration,
-          ...previous.filter((r) => r.clientId !== grant.registration.clientId),
-        ]),
-      )
+      const saved = previous.find((r) => r.clientId === grant.registration.clientId)
+      const old = this.grant
+      try {
+        if (saved && saved.subjectHash !== grant.registration.subjectHash)
+          throw new PlanError('ChatGPT account mismatch.', 400)
+        if (this.store && !grant.refresh)
+          throw new PlanError('Sign in again and allow offline access.', 400)
+        const record: Registration = {
+          ...grant.registration,
+          email: grant.email,
+          number: saved?.number ?? previous.length + 1,
+        }
+        this.library.set(
+          'registrations',
+          JSON.stringify([record, ...previous.filter((r) => r.clientId !== record.clientId)]),
+        )
+        this.store?.save(grant)
+      } catch (e) {
+        void revoke(grant.registration.clientId, grant.refresh)
+        throw e
+      }
+      this.reset()
       this.grant = grant
-      return { ...this.status(), first: previous.length === 0 }
+      this.completed++
+      const revoked =
+        !old ||
+        old.refresh === grant.refresh ||
+        (await revoke(old.registration.clientId, old.refresh))
+      return { ...this.status(), first: previous.length === 0, revoked }
     } finally {
       if (this.pending === p) this.pending = undefined
     }
   }
-  async disconnect() {
+  async shutdown() {
+    this.closing = true
+    this.pending = undefined
+    if (this.storageError) return
+    if (!this.store) return this.disconnect()
+    // Let a token rotation finish its atomic write before systemd stops Node.
+    this.stop.abort()
+    await this.renewing?.catch(() => undefined)
+  }
+  private reset() {
     this.pending = undefined
     this.stop.abort()
     this.stop = new AbortController()
     this.models.clear()
-    const grant = this.grant
     this.grant = undefined
     this.renewing = undefined
+  }
+  async disconnect() {
+    const grant = this.grant
+    this.getStore()?.clear()
+    this.reset()
     return { revoked: grant ? await revoke(grant.registration.clientId, grant.refresh) : true }
   }
   private async current() {
     const grant = this.grant
-    if (!grant) throw disconnected()
+    if (this.closing || !grant) throw disconnected()
     if (Date.now() < grant.expiresAt) return grant
     // Only one refresh may rotate the credential. Never revive a disconnected grant.
     if (!this.renewing)
       this.renewing = renew(grant)
         .then((next) => {
           if (this.grant !== grant) {
+            void revoke(next.registration.clientId, next.refresh)
+            throw disconnected()
+          }
+          try {
+            this.store?.save(next)
+          } catch {
             void revoke(next.registration.clientId, next.refresh)
             throw disconnected()
           }
@@ -132,6 +214,12 @@ export class Plan {
             this.renewing = undefined
         })
     return this.renewing
+  }
+  private async loadModels(access: string, signal: AbortSignal) {
+    const models = await listPlanModels(access, signal)
+    signal.throwIfAborted()
+    this.models = new Set(models.map((m) => m.name))
+    return models
   }
   async request(
     action: 'models' | 'lookup',
@@ -145,27 +233,28 @@ export class Plan {
       client,
       AbortSignal.timeout(action === 'models' ? 19000 : 60000),
     ])
+    let grant: Grant | undefined
     try {
-      const grant = await this.current()
+      grant = await this.current()
       signal.throwIfAborted()
-      if (action === 'models') {
-        const models = await listPlanModels(grant.access, signal)
-        signal.throwIfAborted()
-        this.models = new Set(models.map((m) => m.name))
-        return models
-      }
+      if (action === 'models') return await this.loadModels(grant.access, signal)
       const { query, model, reading } = body
       if (
         typeof query !== 'string' ||
         !query.trim() ||
         query.length > QUERY_LIMIT ||
         typeof model !== 'string' ||
-        !this.models.has(model)
+        !model ||
+        model.length > 256
       )
         throw new RequestError(400, 'Check the query and select a listed model in Settings.')
       const context = (reading as { context?: unknown } | null)?.context
       if (reading !== undefined && (typeof context !== 'string' || context.length > QUERY_LIMIT))
         throw new RequestError(400, 'Invalid reading context.')
+      // After a restart a phone can use its saved model before anyone visits Settings.
+      if (!this.models.size) await this.loadModels(grant.access, signal)
+      if (!this.models.has(model))
+        throw new RequestError(400, 'Choose a listed ChatGPT model in Settings.')
       const result = await generatePlanEntry(
         grant.access,
         query,
@@ -178,8 +267,14 @@ export class Plan {
       signal.throwIfAborted()
       return result
     } catch (error) {
-      if (error instanceof PlanError && error.status === 401 && this.stop === controller)
-        void this.disconnect()
+      if (
+        error instanceof PlanError &&
+        error.status === 401 &&
+        this.stop === controller &&
+        (!grant || grant === this.grant)
+      ) {
+        await this.disconnect()
+      }
       throw error
     }
   }

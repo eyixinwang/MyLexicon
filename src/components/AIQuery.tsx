@@ -7,16 +7,23 @@ import {
   type ReactNode,
 } from 'react'
 import { canConnect, connectionHint, lookupAI } from '../ai/providerClient'
-import { chatGPTStatus, subscribeChatGPT } from '../ai/chatgpt/client'
+import {
+  chatGPTStatus,
+  checkSharedConnection,
+  needsDesktopSignIn,
+  subscribeChatGPT,
+} from '../ai/chatgpt/client'
 import type { LookupPreview } from '../ai/chatgpt/preview'
 import { providers, sourceLabel, type AIProfile } from '../ai/providerConfig'
 import { QUERY_LIMIT } from '../ai/entry'
 import { resolveQuery } from '../ai/lookup'
 import { getOperations } from '../data/storage'
+import { startWidgetLookup } from '../data/widgetLookup'
 import { type EntryData, type EntryView } from '../domain/model'
 import { EntryEditor } from './EntryEditor'
 
 interface Props {
+  initialQuery?: string
   profile: AIProfile
   enabled: boolean
   onSave: (data: EntryData) => Promise<EntryView>
@@ -27,6 +34,7 @@ interface Props {
 }
 
 export function AIQuery({
+  initialQuery = '',
   profile,
   enabled,
   onSave,
@@ -35,10 +43,11 @@ export function AIQuery({
   renderEntry,
   renderDraft,
 }: Props) {
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(initialQuery)
+  const [showForm, setShowForm] = useState(!initialQuery)
   const plan = useSyncExternalStore(subscribeChatGPT, chatGPTStatus)
-  const [busy, setBusy] = useState(false)
-  const [stage, setStage] = useState('')
+  const [busy, setBusy] = useState(!!initialQuery)
+  const [stage, setStage] = useState(initialQuery ? 'Opening your search…' : '')
   const [error, setError] = useState('')
   const [result, setResult] = useState<{
     query: string
@@ -50,6 +59,14 @@ export function AIQuery({
   const [editing, setEditing] = useState(false)
   const controller = useRef<AbortController | null>(null)
   const busyRef = useRef(false)
+  const started = useRef(false)
+  useEffect(() => {
+    if (!initialQuery || !enabled || started.current) return
+    return startWidgetLookup(() => {
+      started.current = true
+      void run(initialQuery)
+    })
+  }, [initialQuery, enabled])
   useEffect(() => () => controller.current?.abort(), [])
 
   async function run(text: string, useAI = false) {
@@ -70,6 +87,14 @@ export function AIQuery({
         await getOperations(),
         async () => {
           if (abort.signal.aborted) throw new Error('Query cancelled. Nothing was saved.')
+          if (
+            profile.provider === 'chatgpt' &&
+            plan.enabled &&
+            !canConnect(profile) &&
+            needsDesktopSignIn() &&
+            navigator.onLine
+          )
+            await checkSharedConnection(abort.signal)
           if (!canConnect(profile)) throw new Error(connectionHint(profile))
           if (!navigator.onLine)
             throw new Error(
@@ -93,6 +118,7 @@ export function AIQuery({
       // A generated answer stays transient until the user chooses to save it.
       setDraft(resolved.data)
     } catch (reason) {
+      setShowForm(true)
       setError(
         abort.signal.aborted
           ? 'Lookup stopped. Nothing was saved.'
@@ -145,69 +171,92 @@ export function AIQuery({
     if (query.trim()) void run(query.trim())
   }
 
+  const compact = !showForm && (busy || !!draft || !!result)
   return (
     <section className="capture-panel">
-      <div className="section-kicker">
-        <span className="kicker-symbol">✦</span> YOUR AI LANGUAGE COMPANION
-      </div>
-      <h2>How would you say it?</h2>
-      <form onSubmit={submit}>
-        <div className="capture-input ai-input">
-          <textarea
-            aria-label="Word, phrase, sentence, or Chinese translation query"
-            rows={2}
-            maxLength={QUERY_LIMIT}
-            value={query}
-            disabled={busy}
-            onChange={(event) => {
-              setQuery(event.target.value)
-              setResult(undefined)
-              setError('')
-            }}
-            onKeyDown={(event) => {
-              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-                event.preventDefault()
-                if (query.trim()) void run(query.trim())
-              }
-            }}
-            placeholder="A word, a phrase, a sentence… or “我想礼貌地说我需要更多时间”"
-          />
-          <button className="button primary" disabled={busy || !query.trim() || !enabled}>
-            {busy ? 'Looking up…' : 'Look up'} <span aria-hidden="true">↗</span>
-          </button>
+      {compact ? (
+        <div className="widget-search-heading">
+          <div>
+            <span className="eyebrow">MYLEXICON SEARCH</span>
+            <h2>{query}</h2>
+          </div>
+          {!busy && !editing && (
+            <button className="text-button" onClick={() => setShowForm(true)}>
+              Edit search
+            </button>
+          )}
         </div>
-      </form>
-      <div className="query-tools">
-        <p className="helper">Saved entries first. Review new answers, then save or edit them.</p>
-        <button
-          className="text-button"
-          disabled={busy || !enabled}
-          onClick={() => onManual(query.trim())}
-        >
-          Add manually
-        </button>
-      </div>
-      {profile.provider === 'chatgpt' && plan.email && (
-        <p className="helper">
-          Using ChatGPT plan · {profile.model || 'Choose a model in Settings'} ·{' '}
-          <a href={providers.chatgpt.pricing} target="_blank" rel="noreferrer">
-            Manage usage
-          </a>
-        </p>
-      )}
-      {!canConnect(profile) && (
-        <p className="helper">
-          <button className="text-button" onClick={onSettings}>
-            {profile.provider === 'chatgpt' && plan.enabled ? 'Connect ChatGPT' : 'Set up AI'} in
-            Settings →
-          </button>{' '}
-          You can search saved entries now.
-        </p>
+      ) : (
+        <>
+          <div className="section-kicker">
+            <span className="kicker-symbol">✦</span> YOUR AI LANGUAGE COMPANION
+          </div>
+          <h2>How would you say it?</h2>
+          <form onSubmit={submit}>
+            <div className="capture-input ai-input">
+              <textarea
+                aria-label="Word, phrase, sentence, or Chinese translation query"
+                rows={2}
+                maxLength={QUERY_LIMIT}
+                value={query}
+                disabled={busy}
+                onChange={(event) => {
+                  setQuery(event.target.value)
+                  setResult(undefined)
+                  setError('')
+                }}
+                onKeyDown={(event) => {
+                  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                    event.preventDefault()
+                    if (query.trim()) void run(query.trim())
+                  }
+                }}
+                placeholder="A word, a phrase, a sentence… or “我想礼貌地说我需要更多时间”"
+              />
+              <button className="button primary" disabled={busy || !query.trim() || !enabled}>
+                {busy ? 'Looking up…' : 'Look up'} <span aria-hidden="true">↗</span>
+              </button>
+            </div>
+          </form>
+          <div className="query-tools">
+            <p className="helper">
+              Saved entries first. Review new answers, then save or edit them.
+            </p>
+            <button
+              className="text-button"
+              disabled={busy || !enabled}
+              onClick={() => onManual(query.trim())}
+            >
+              Add manually
+            </button>
+          </div>
+          {profile.provider === 'chatgpt' && plan.email && (
+            <p className="helper">
+              Using ChatGPT plan · {profile.model || 'Choose a model in Settings'} ·{' '}
+              <a href={providers.chatgpt.pricing} target="_blank" rel="noreferrer">
+                Manage usage
+              </a>
+            </p>
+          )}
+          {!canConnect(profile) && (
+            <p className="helper">
+              <button className="text-button" onClick={onSettings}>
+                {profile.provider === 'chatgpt' && plan.enabled
+                  ? needsDesktopSignIn()
+                    ? 'Mac sign-in instructions'
+                    : 'Connect ChatGPT in Settings'
+                  : 'Set up AI in Settings'}{' '}
+                →
+              </button>{' '}
+              You can search saved entries now.
+            </p>
+          )}
+        </>
       )}
       {busy && (
         <div className="query-status" role="status">
           <span>{preview ? 'Preview · Finishing your entry…' : stage}</span>
-          {stage !== 'Saving to your lexicon…' && (
+          {stage !== 'Saving to your lexicon…' && stage !== 'Opening your search…' && (
             <button className="text-button" onClick={() => controller.current?.abort()}>
               Cancel
             </button>
@@ -234,7 +283,9 @@ export function AIQuery({
               saved
             </span>
           </div>
-          <p className="helper query-submitted">For “{draft.source?.query ?? query.trim()}”</p>
+          {!compact && (
+            <p className="helper query-submitted">For “{draft.source?.query ?? query.trim()}”</p>
+          )}
           <p className="draft-prompt">
             Would you like to save this response or make changes first?
           </p>
@@ -277,6 +328,7 @@ export function AIQuery({
                   disabled={busy}
                   onClick={() => {
                     setDraft(undefined)
+                    setShowForm(true)
                     setError('')
                   }}
                 >
@@ -301,7 +353,7 @@ export function AIQuery({
               {result.source === 'generated' ? 'AI generated' : 'No AI request used'}
             </span>
           </div>
-          <p className="helper query-submitted">For “{result.query}”</p>
+          {!compact && <p className="helper query-submitted">For “{result.query}”</p>}
           {result.source === 'related' && (
             <p className="helper">
               If these don’t answer your query,{' '}

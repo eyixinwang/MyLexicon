@@ -1142,6 +1142,21 @@ p {
 .query-tools > .text-button {
   flex-shrink: 0;
 }
+.widget-search-heading {
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  align-items: center;
+}
+.widget-search-heading h2 {
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+  max-height: 5em;
+  overflow-y: auto;
+}
+.widget-search-heading .text-button {
+  flex-shrink: 0;
+}
 .query-status {
   font-size: 0.85rem;
   color: #486253;
@@ -1625,4 +1640,120 @@ p {
   padding: 0;
   margin: 0;
   min-width: 0;
+}
+
+.glance-settings ol {
+  padding-left: 1.2rem;
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+.glance-settings li {
+  margin: 16px 0;
+}
+.glance-settings .button-row,
+.glance-settings .button.secondary,
+.glance-settings .service-address {
+  margin: 8px 0;
+}
+.glance-settings textarea {
+  width: 100%;
+}
+.glance-settings a {
+  text-decoration: underline;
+}
+.glance-settings .service-address {
+  user-select: all;
+}
+.linked-entry {
+  max-width: 740px;
+  margin: 32px auto;
+  overflow-wrap: anywhere;
+}
+.glance-example {
+  max-width: 350px;
+  aspect-ratio: 1 / 1.04;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 20px auto;
+  padding: 15px 18px;
+  background: #f6f4ee;
+  border-radius: 22px;
+  color: #183e34;
+}
+.glance-example > div:not([aria-live]) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+.glance-example > div:first-child {
+  font-size: 1rem;
+}
+.glance-example .button.secondary {
+  margin: 0;
+  border-radius: 24px;
+  padding: 8px 14px;
+}
+.glance-example [aria-live] {
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+.glance-meaning {
+  margin: 5px 0 8px;
+  font-size: 1.06rem;
+}
+.glance-ipa {
+  white-space: pre-wrap;
+  font-size: 0.88rem;
+}
+.glance-usage {
+  background: #e7eee4;
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+}
+.glance-usage div {
+  font-size: 0.94rem;
+}
+.glance-example span {
+  color: #51665d;
+  font-weight: 400;
+}
+.glance-example strong {
+  display: block;
+  margin: 4px 0 3px;
+  font: 1.75rem/1.1 Georgia, serif;
+}
+.glance-example small {
+  display: block;
+  color: #92532a;
+  font-size: 0.81rem;
+  white-space: pre-wrap;
+  font-weight: 650;
+}
+
+.search-widget-example {
+  display: grid;
+  gap: 18px;
+  max-width: 350px;
+  margin: 20px auto;
+  padding: 16px;
+  border-radius: 22px;
+  color: #183e34;
+  background: #f6f4ee;
+  font-size: 0.94rem;
+}
+.search-widget-example span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 18px;
+  background: #eaf0e8;
+}
+.search-widget-example small {
+  color: #51665d;
 }
