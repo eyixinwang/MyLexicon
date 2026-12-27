@@ -139,12 +139,36 @@ export function WidgetSettings({ search = false }: { search?: boolean }) {
           <span className="eyebrow">SEARCH</span>
           <h2>iPhone search widget</h2>
           <p>
-            Use the Shortcuts widget to type over your Home Screen. Submit once to open MyLexicon
-            and see the result. Cancel sends nothing.
+            Tap the widget to type in Scriptable. Tap <strong>Search</strong> to open MyLexicon and
+            run the lookup automatically.
           </p>
+          <div
+            className="search-widget-example"
+            aria-label="Medium Scriptable search widget preview"
+            role="img"
+          >
+            <strong>MyLexicon</strong>
+            <span>
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <circle cx="10" cy="10" r="7" />
+                <path d="m15 15 6 6" />
+              </svg>
+              Search English or Chinese
+            </span>
+            <small>Word, phrase or sentence</small>
+          </div>
           <p>
-            Home checks saved entries first and asks your selected AI provider if needed. Review new
-            answers before saving.
+            MyLexicon checks saved entries first and asks your selected AI provider if needed. Tap{' '}
+            <strong>Cancel</strong> in Scriptable to close the prompt without sending your text.
+            Swipe up to return to the Home Screen.
           </p>
         </>
       ) : (
@@ -173,10 +197,18 @@ export function WidgetSettings({ search = false }: { search?: boolean }) {
               <a href="https://apps.apple.com/app/id1405459188" target="_blank" rel="noreferrer">
                 Scriptable
               </a>
-              . Paste the script into <strong>{name}</strong> and save it.
-              {search
-                ? ' Update the existing search script or create it separately from Glance.'
-                : ' Create a new script if needed.'}
+              .{' '}
+              {search ? (
+                <>
+                  Copy the search script below. Paste it into a new or existing script named{' '}
+                  <strong>{name}</strong> and save it. Keep Glance separate.
+                </>
+              ) : (
+                <>
+                  Paste the script into <strong>{name}</strong> and save it. Create a new script if
+                  needed.
+                </>
+              )}
               <div>
                 <button className="button secondary" onClick={() => void copy('script', source)}>
                   {search ? 'Copy search script' : 'Copy script'}
@@ -194,7 +226,7 @@ export function WidgetSettings({ search = false }: { search?: boolean }) {
             </li>
             <li>
               {search
-                ? 'Keep your existing Search token. For first setup, create and copy a Search token here, run MyLexicon Search in Scriptable and paste it when prompted. Cancel the test prompt.'
+                ? 'For first setup, create and copy a Search token here. Run MyLexicon Search in Scriptable and paste the token when prompted. If you’re updating the script, keep your existing token.'
                 : 'Run MyLexicon in Scriptable. For a new connection, create a read-only token here and paste it when prompted. If already connected, choose Refresh and preview.'}
               <div className="button-row">
                 {access?.token && (
@@ -249,29 +281,11 @@ export function WidgetSettings({ search = false }: { search?: boolean }) {
               )}
             </li>
             {search ? (
-              <>
-                <li>
-                  In Shortcuts, create <strong>MyLexicon Search</strong>. Add these actions in
-                  order.
-                  <ol>
-                    <li>
-                      <strong>Ask for Input</strong> — choose Text and enter “English or 中文” as
-                      the prompt.
-                    </li>
-                    <li>
-                      <strong>Run Script</strong> from Scriptable — select MyLexicon Search. Set
-                      Parameter to the previous action’s Provided Input. Leave Run in App off.
-                    </li>
-                    <li>
-                      <strong>Open URLs</strong> — use the result of Run Script.
-                    </li>
-                  </ol>
-                </li>
-                <li>
-                  Add a small <strong>Shortcuts</strong> widget to your Home Screen. Edit it and
-                  choose MyLexicon Search.
-                </li>
-              </>
+              <li>
+                Add a small or medium <strong>Scriptable</strong> widget to your Home Screen. Touch
+                and hold it, tap <strong>Edit Widget</strong>, then select{' '}
+                <strong>MyLexicon Search</strong>.
+              </li>
             ) : (
               <li>
                 Add a large Scriptable widget to your Home Screen. Edit the widget and choose
@@ -279,38 +293,6 @@ export function WidgetSettings({ search = false }: { search?: boolean }) {
               </li>
             )}
           </ol>
-          {search && (
-            <details>
-              <summary>Prefer the Scriptable search bar?</summary>
-              <p>
-                Choose MyLexicon Search in a small or medium Scriptable widget. This version opens
-                Scriptable behind the prompt.
-              </p>
-              <div
-                className="search-widget-example"
-                aria-label="Optional Scriptable widget preview"
-                role="img"
-              >
-                <strong>MyLexicon</strong>
-                <span>
-                  <svg
-                    width="18"
-                    height="18"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    aria-hidden="true"
-                  >
-                    <circle cx="10" cy="10" r="7" />
-                    <path d="m15 15 6 6" />
-                  </svg>
-                  Search English or Chinese
-                </span>
-                <small>Word, phrase or sentence</small>
-              </div>
-            </details>
-          )}
           {error && (
             <p className="message error" role="alert">
               {error}
@@ -319,7 +301,7 @@ export function WidgetSettings({ search = false }: { search?: boolean }) {
           {notice && <p role="status">{notice}</p>}
           <p className="helper">
             {search
-              ? 'The token can submit searches only. Open the search in your signed-in browser within five minutes. Search requires an internet connection.'
+              ? 'Search requires an internet connection. Each link expires after five minutes. The Search token can only submit queries.'
               : 'Anyone with the token can read expressions, meanings, pronunciation, usage details and example excerpts. Signing out leaves it active. The widget checks for updates every four hours and can show cached entries for up to a day offline.'}
           </p>
         </>

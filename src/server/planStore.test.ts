@@ -201,3 +201,26 @@ it('loads allowed models for a saved phone selection after restart without openi
     'responses',
   ])
 })
+
+it('shares overlapping model discovery without cancelling other callers or caching failures', async () => {
+  const plan = create()
+  await login(plan)
+  const catalog = { models: [{ slug: 'allowed', visibility: 'list' }] }
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(new Response('', { status: 503 }))
+    .mockResolvedValueOnce(Response.json(catalog))
+    .mockResolvedValueOnce(Response.json({ models: [] }))
+  vi.stubGlobal('fetch', fetch)
+  await expect(models(plan)).rejects.toThrow(/unavailable/)
+  const controller = new AbortController()
+  const first = plan.request('models', {}, controller.signal)
+  const second = models(plan)
+  await Promise.resolve()
+  controller.abort()
+  await expect(first).rejects.toMatchObject({ name: 'AbortError' })
+  await expect(second).resolves.toMatchObject([{ name: 'allowed' }])
+  expect(fetch).toHaveBeenCalledTimes(2)
+  await expect(models(plan)).resolves.toEqual([])
+  expect(fetch).toHaveBeenCalledTimes(3)
+})

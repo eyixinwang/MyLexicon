@@ -142,22 +142,22 @@ With at least two synced entries, press **Next** on the Home Screen and verify t
 
 ## Search on iPhone
 
-For a prompt over the Home Screen, use the [Apple Shortcuts widget](https://support.apple.com/guide/shortcuts/run-shortcuts-from-the-home-screen-widget-apd029b36d05/ios). The first action asks for text. Scriptable only runs after you confirm. iOS controls how the prompt appears and can switch apps for actions that need it.
+Tap **MyLexicon Search** on your Home Screen to open a text prompt in Scriptable. Enter English or Chinese and tap **Search**. MyLexicon opens in your browser and runs the lookup automatically. It checks saved entries first and asks your selected AI provider if needed. Use **Edit search** to change the query. New AI answers remain drafts until you save them.
 
-1. Update **MyLexicon Search** in Scriptable using the [search script](widget/MyLexiconSearch.js) or **Settings → iPhone search widget → Copy search script** after deployment. Keep your existing Search token. Leave Glance unchanged.
-2. For a new installation, sign in to MyLexicon in Safari, select your AI provider and model, and create a Search token in Settings. Run the script in Scriptable, check the site address, paste the token into the secure prompt and cancel the test search. Keep the token out of Shortcuts.
-3. Create a shortcut named **MyLexicon Search** in Apple Shortcuts with the following actions in order.
+Tap **Cancel** to dismiss the prompt without sending your text or opening the website. Scriptable stays open. Swipe up from the bottom of the screen or press the Home button to return to the Home Screen.
 
-   | Action | Configuration |
-   | --- | --- |
-   | Ask for Input | Choose Text and use “English or 中文” as the prompt. |
-   | Run Script (Scriptable) | Select MyLexicon Search. Set [Parameter](https://scriptable.app/docs/reference/args/) to the Provided Input variable. Turn off Run in App if shown. |
-   | Open URLs | Use the [output of Run Script](https://scriptable.app/docs/reference/script/). |
+### Set up the search widget
 
-4. Add a small **Shortcuts** widget and select this shortcut. Tap it, enter text and confirm. Cancelling sends nothing. A saved match or an unsaved AI draft appears automatically. Use **Edit search** to change the query.
-5. If you prefer the original search bar, keep the Scriptable widget. Its text prompt opens over Scriptable. Both widgets use the same Search token.
+1. Install [Scriptable](https://apps.apple.com/app/id1405459188) and sign in to MyLexicon in Safari. For AI lookups, choose a provider and model in Settings.
+2. In **Settings → iPhone search widget**, tap **Copy search script**. In Scriptable, create a script named **MyLexicon Search**, paste the script and save it. Keep Glance separate.
+3. In MyLexicon, tap **Create search token**, then **Copy search token**. Run **MyLexicon Search** in Scriptable, verify the site address and paste the token into the secure prompt.
+4. Add a small or medium **Scriptable** widget to your Home Screen. Touch and hold it, tap **Edit Widget** and choose **MyLexicon Search**.
 
-Search requires a connection. After you submit, the server holds the query in memory for up to five minutes. The browser opens a one-time link containing a random ID. The signed-in browser retrieves the query and runs Home lookup. If the link expires or the server restarts, repeat the search. The separate Search token stays in Scriptable’s Keychain and can only submit queries. Keep it private and use **Revoke search token** to disable it and clear pending searches without affecting Glance.
+To update, paste the latest [search script](widget/MyLexiconSearch.js) over your existing **MyLexicon Search** script and save it. Keep your current widget and Search token.
+
+Search requires an internet connection. The server keeps submitted text in memory for up to five minutes. Scriptable opens a one-time link containing a random ID. If prompted, sign in to MyLexicon before the link expires. If it expires or the server restarts, submit the search again.
+
+Scriptable stores the Search token in Keychain. It can only submit queries. **Revoke search token** disables it and clears pending searches without affecting Glance.
 
 ## AI and capture
 

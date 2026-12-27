@@ -17,13 +17,15 @@ import type { LookupPreview } from '../ai/chatgpt/preview'
 import { providers, sourceLabel, type AIProfile } from '../ai/providerConfig'
 import { QUERY_LIMIT } from '../ai/entry'
 import { resolveQuery } from '../ai/lookup'
-import { getOperations } from '../data/storage'
 import { startWidgetLookup } from '../data/widgetLookup'
-import { type EntryData, type EntryView } from '../domain/model'
+import { type EntryData, type EntryView, type LibraryView } from '../domain/model'
 import { EntryEditor } from './EntryEditor'
 
 interface Props {
-  initialQuery?: string
+  getLibrary: () => Promise<LibraryView>
+  query: string
+  onQueryChange: (value: string) => void
+  widgetQuery: string
   profile: AIProfile
   enabled: boolean
   onSave: (data: EntryData) => Promise<EntryView>
@@ -34,7 +36,10 @@ interface Props {
 }
 
 export function AIQuery({
-  initialQuery = '',
+  getLibrary,
+  query,
+  onQueryChange,
+  widgetQuery,
   profile,
   enabled,
   onSave,
@@ -43,11 +48,11 @@ export function AIQuery({
   renderEntry,
   renderDraft,
 }: Props) {
-  const [query, setQuery] = useState(initialQuery)
-  const [showForm, setShowForm] = useState(!initialQuery)
+  // Only a fresh widget search should submit automatically when Home mounts.
+  const [showForm, setShowForm] = useState(!widgetQuery)
   const plan = useSyncExternalStore(subscribeChatGPT, chatGPTStatus)
-  const [busy, setBusy] = useState(!!initialQuery)
-  const [stage, setStage] = useState(initialQuery ? 'Opening your search…' : '')
+  const [busy, setBusy] = useState(!!widgetQuery)
+  const [stage, setStage] = useState(widgetQuery ? 'Opening your search…' : '')
   const [error, setError] = useState('')
   const [result, setResult] = useState<{
     query: string
@@ -61,12 +66,12 @@ export function AIQuery({
   const busyRef = useRef(false)
   const started = useRef(false)
   useEffect(() => {
-    if (!initialQuery || !enabled || started.current) return
+    if (!widgetQuery || !enabled || started.current) return
     return startWidgetLookup(() => {
       started.current = true
-      void run(initialQuery)
+      void run(widgetQuery)
     })
-  }, [initialQuery, enabled])
+  }, [widgetQuery, enabled])
   useEffect(() => () => controller.current?.abort(), [])
 
   async function run(text: string, useAI = false) {
@@ -84,7 +89,7 @@ export function AIQuery({
       setStage('Searching your lexicon…')
       const resolved = await resolveQuery(
         text,
-        await getOperations(),
+        await getLibrary(),
         async () => {
           if (abort.signal.aborted) throw new Error('Query cancelled. Nothing was saved.')
           if (
@@ -201,7 +206,7 @@ export function AIQuery({
                 value={query}
                 disabled={busy}
                 onChange={(event) => {
-                  setQuery(event.target.value)
+                  onQueryChange(event.target.value)
                   setResult(undefined)
                   setError('')
                 }}

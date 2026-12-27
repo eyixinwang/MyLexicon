@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { emptyEntry, entryCategory, type EntryData, type EntryView } from './model'
-import { filterLibraryEntries } from './search'
+import { filterLibraryEntries, searchEntries } from './search'
 
 const entry = (id: string, data: Partial<EntryData>): EntryView => ({
   id,
@@ -76,4 +76,18 @@ describe('library usage filters', () => {
     ).toEqual(['written-with-spoken-option'])
     expect(filterLibraryEntries(entries, "We still haven't sorted it out.", 'spoken')).toEqual([])
   })
+})
+
+it('retains related matches in Library while avoiding extra work in lookup and exact-only modes', () => {
+  const list = [
+    entry('one', { text: 'keep' }),
+    entry('two', { text: 'keep going' }),
+    entry('three', { usage: 'keep' }),
+  ]
+  expect(ids(searchEntries(list, 'KEEP!', 'lookup').exact)).toEqual(['one'])
+  expect(searchEntries(list, 'keep', 'lookup').related).toEqual([])
+  expect(ids(searchEntries(list, 'keep').related)).toEqual(['two', 'three'])
+  expect(searchEntries(list, 'going', 'exact').related).toEqual([])
+  expect(ids(searchEntries(list, 'going', 'lookup').related)).toEqual(['two'])
+  expect(searchEntries([entry('two', { text: 'move on' })], 'going', 'lookup').related).toEqual([])
 })

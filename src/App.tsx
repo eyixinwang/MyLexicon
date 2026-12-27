@@ -40,6 +40,7 @@ import {
   getLastSyncedAt,
   getOperations,
   getPendingOperations,
+  lookupLibrary,
   repairSentenceVersions,
   subscribeToChanges,
 } from './data/storage'
@@ -239,6 +240,7 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
   const [linkedId, setLinkedId] = useState(() => linkedEntryId(location.hash))
   const [searchId, setSearchId] = useState(() => linkedSearchId(location.hash))
   const [widgetQuery, setWidgetQuery] = useState('')
+  const [lookupText, setLookupText] = useState('')
   const page = linkedId === undefined ? section : 'entry'
   const [syncState, setSyncState] = useState<'pending' | 'done' | 'failed'>(
     localPreview ? 'done' : 'pending',
@@ -299,7 +301,8 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
       getPendingOperations(),
       getLastSyncedAt(),
     ])
-    setOperations(all)
+    // The log only grows. Preserve the search index across syncs with no new changes.
+    setOperations((previous) => (previous.length === all.length ? previous : all))
     setPendingCount(pending.length)
     setLastSynced(synced)
     if (repaired) {
@@ -331,6 +334,7 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
   }, [refresh])
 
   const library = useMemo(() => deriveLibrary(operations), [operations])
+  const getLookupLibrary = () => lookupLibrary(library, operations.length)
   const linkedEntry = linkedId ? library.entries.find((entry) => entry.id === linkedId) : undefined
   const linkedConflict = linkedId && library.conflicts.some((item) => item.entryId === linkedId)
   const libraryEntries = useMemo(
@@ -456,7 +460,10 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
     async function openSearch() {
       try {
         const { query } = await post<{ query: string }>('search/take', { id: searchId })
-        if (active) setWidgetQuery(query)
+        if (active) {
+          setWidgetQuery(query)
+          setLookupText(query)
+        }
       } catch (reason) {
         if (!active) return
         setSearchId(undefined)
@@ -486,8 +493,8 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
   }
 
   async function saveGeneratedEntry(value: EntryData): Promise<EntryView> {
-    // Re-read after the network request: another save or sync may have added it.
-    const current = await getOperations()
+    // Check for new operations after the network request before saving.
+    const current = await getLookupLibrary()
     const byQuery = await resolveQuery(
       value.source?.query ?? value.text,
       current,
@@ -794,7 +801,10 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
               ) : (
                 <AIQuery
                   key={searchId}
-                  initialQuery={widgetQuery}
+                  getLibrary={getLookupLibrary}
+                  query={lookupText}
+                  onQueryChange={setLookupText}
+                  widgetQuery={widgetQuery}
                   profile={profile}
                   enabled={!!deviceId}
                   onSave={saveGeneratedEntry}
@@ -1018,6 +1028,9 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                       <div className="answer">
                         <span>THE EXPRESSION</span>
                         <h3>{currentReview.data.text}</h3>
+                        {currentReview.data.kind === 'word' && (
+                          <EntryPronunciation data={currentReview.data} />
+                        )}
                         {currentReview.data.context && <p>“{currentReview.data.context}”</p>}
                         {currentReview.data.notes && <p>{currentReview.data.notes}</p>}
                       </div>

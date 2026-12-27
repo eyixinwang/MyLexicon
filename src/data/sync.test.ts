@@ -169,3 +169,23 @@ it('syncs historical API sources without changing the recorded provider', async 
     'openrouter',
   ])
 })
+
+it('reuses an unchanged lookup snapshot and sees edits and deletions before the UI refreshes', async () => {
+  const data = await device()
+  const original = entry('original')
+  await data.addLocalOperation(original)
+  const before = deriveLibrary(await data.getOperations())
+  expect(await data.lookupLibrary(before, 1)).toBe(before)
+  const edit = newEntryOperation(
+    original.entryId,
+    [original.id],
+    { ...emptyEntry(), text: 'changed' },
+    'other-tab',
+  )
+  await data.addLocalOperation(edit)
+  const updated = await data.lookupLibrary(before, 1)
+  expect(updated.entries[0].data.text).toBe('changed')
+  const deletion = newEntryOperation(original.entryId, [edit.id], null, 'phone')
+  await data.commitPage('', [], { operations: [deletion], cursor: 'new' })
+  expect((await data.lookupLibrary(updated, 2)).entries).toEqual([])
+})

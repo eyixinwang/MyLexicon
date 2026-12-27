@@ -37,6 +37,7 @@ export class Plan {
   private grant?: Grant
   private renewing?: Promise<Grant>
   private models = new Set<string>()
+  private loadingModels?: { grant: Grant; request: ReturnType<typeof listPlanModels> }
   private stop = new AbortController()
   private readonly host: string
   constructor(
@@ -179,6 +180,7 @@ export class Plan {
     this.stop.abort()
     this.stop = new AbortController()
     this.models.clear()
+    this.loadingModels = undefined
     this.grant = undefined
     this.renewing = undefined
   }
@@ -215,10 +217,24 @@ export class Plan {
         })
     return this.renewing
   }
-  private async loadModels(access: string, signal: AbortSignal) {
-    const models = await listPlanModels(access, signal)
+  private async loadModels(grant: Grant, signal: AbortSignal) {
+    // A Settings refresh and a first lookup can arrive together. One caller
+    // leaving the page must not cancel the other caller's catalog request.
+    if (this.loadingModels?.grant !== grant) {
+      const shared = AbortSignal.any([this.stop.signal, AbortSignal.timeout(19000)])
+      const request = listPlanModels(grant.access, shared)
+        .then((models) => {
+          shared.throwIfAborted()
+          if (this.grant === grant) this.models = new Set(models.map((m) => m.name))
+          return models
+        })
+        .finally(() => {
+          if (this.loadingModels?.grant === grant) this.loadingModels = undefined
+        })
+      this.loadingModels = { grant, request }
+    }
+    const models = await this.loadingModels.request
     signal.throwIfAborted()
-    this.models = new Set(models.map((m) => m.name))
     return models
   }
   async request(
@@ -237,7 +253,7 @@ export class Plan {
     try {
       grant = await this.current()
       signal.throwIfAborted()
-      if (action === 'models') return await this.loadModels(grant.access, signal)
+      if (action === 'models') return await this.loadModels(grant, signal)
       const { query, model, reading } = body
       if (
         typeof query !== 'string' ||
@@ -252,7 +268,7 @@ export class Plan {
       if (reading !== undefined && (typeof context !== 'string' || context.length > QUERY_LIMIT))
         throw new RequestError(400, 'Invalid reading context.')
       // After a restart a phone can use its saved model before anyone visits Settings.
-      if (!this.models.size) await this.loadModels(grant.access, signal)
+      if (!this.models.size) await this.loadModels(grant, signal)
       if (!this.models.has(model))
         throw new RequestError(400, 'Choose a listed ChatGPT model in Settings.')
       const result = await generatePlanEntry(
