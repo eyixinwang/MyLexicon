@@ -1,4 +1,4 @@
-// MyLexicon Search · Supports Shortcuts → Ask for Input → Run Script → Open URLs.
+// MyLexicon Search · Select this script in a small or medium Scriptable widget.
 const site = 'https://mylexicon.ethanyxw.dev'
 const limit = 5000
 const key = 'MyLexicon.Search.' + site
@@ -66,11 +66,10 @@ async function submit(text) {
   return { error: 'Could not submit your search. Check your connection and try again.' }
 }
 
-// Shortcuts owns both the prompt and navigation. Never return an error as a
-// URL or accept search text from an untrusted scriptable:// link.
+// Only return a validated search URL to the calling action.
 async function fromShortcut(input) {
   if (typeof input !== 'string' || !input.trim())
-    throw new Error('Pass the text from Ask for Input to the Scriptable Parameter field.')
+    throw new Error('Enter search text in the input field.')
   const text = input.trim()
   if (text.length > limit) throw new Error('Keep your query within ' + limit + ' characters.')
   if (!Keychain.contains(key))

@@ -29,6 +29,10 @@ function phone() {
     entries: [first, second],
     family: 'large',
     action: null,
+    query: {},
+    runURL: 'scriptable:///run/MyLexicon',
+    spoken: [],
+    alerts: [],
     requests: [],
     secrets,
     cache: null,
@@ -36,10 +40,15 @@ function phone() {
       let widget
       const labels = []
       const buttons = []
+      const speakers = []
       class ListWidget {
         setPadding() {}
         addStack() {
-          return this
+          return new ListWidget()
+        }
+        addImage(image) {
+          speakers.push({ image, after: labels.at(-1), stack: this })
+          return {}
         }
         centerAlignContent() {}
         layoutVertically() {}
@@ -73,6 +82,7 @@ function phone() {
         addCancelAction() {}
         addSecureTextField() {}
         async presentAlert() {
+          device.alerts.push(this.message)
           return choice
         }
         textFieldValue() {
@@ -81,7 +91,16 @@ function phone() {
       }
       await runInNewContext('(async () => {' + source + '\n})()', {
         config: { runsInApp: inApp, widgetFamily: inApp ? null : device.family },
-        args: { widgetAction: device.action },
+        args: { widgetAction: device.action, queryParameters: device.query },
+        URLScheme: { forRunningScript: () => device.runURL },
+        SFSymbol: { named: (image) => ({ image }) },
+        Size: class {},
+        Speech: {
+          speak(text) {
+            if (device.speechError) throw Error('unavailable')
+            device.spoken.push(text)
+          },
+        },
         Date: class extends Date {
           static now() {
             return device.now
@@ -124,11 +143,90 @@ function phone() {
           }),
         },
       })
-      return { labels, widget, buttons }
+      return { labels, widget, buttons, speakers }
     },
   }
   return device
 }
+
+it.each([
+  ['large', { pronunciationUk: '/uk/', pronunciationUs: '/us/' }, 'UK  /uk/     US  /us/'],
+  ['large', { pronunciationUk: '/same/', pronunciationUs: '/same/' }, 'UK & US  /same/'],
+  ['large', { pronunciation: '/legacy/' }, '/legacy/'],
+  ['large', {}, second.text],
+  ['medium', { pronunciationUs: '/us/' }, second.text],
+])(
+  'places one speaker after the right %s label and plays offline without rotating',
+  async (family, ipa, after) => {
+    const d = phone()
+    d.family = family
+    d.entries = [{ ...second, ...ipa }, first]
+    if (family === 'medium') d.runURL = 'scriptable:///run?scriptName=My%20Lexicon'
+    await d.run(true)
+    const { speakers, widget } = await d.run()
+    expect(speakers).toHaveLength(1)
+    expect(speakers[0]).toMatchObject({ image: 'speaker.wave.2.fill', after })
+    expect(widget.url).toMatch(/#entry=Yg$/)
+    const link = new URL(speakers[0].stack.url)
+    expect(link.searchParams.get('pronounce')).toBe(second.cursor)
+    expect(link.href).not.toContain(second.text)
+    expect(link.href).not.toContain(token)
+    const cache = d.cache
+    d.query = Object.fromEntries(link.searchParams)
+    d.status = 0
+    d.now += hour
+    const playback = await d.run(true)
+    expect(playback.widget).toBeUndefined()
+    expect(d.spoken).toEqual([second.text])
+    expect(d.requests).toHaveLength(1)
+    expect(d.cache).toBe(cache)
+    expect(d.alerts).toHaveLength(1) // Initial pairing only.
+  },
+)
+
+it('rejects arbitrary input, stale links, phrases, bonus sentences and expired words', async () => {
+  const d = phone()
+  d.entries = [second, { ...first, pronunciation: '/phrase/' }, sentence]
+  await d.run(true)
+  d.query = { pronounce: 'arbitrary text' }
+  await d.run(true)
+  d.action = { id: 'next' }
+  const bonus = await d.run()
+  expect(bonus.labels).toContain(sentence.text)
+  expect(bonus.speakers).toHaveLength(0)
+  d.query = { pronounce: second.cursor }
+  await d.run(true)
+  const phrase = await d.run()
+  expect(phrase.labels).toContain('/phrase/')
+  expect(phrase.speakers).toHaveLength(0)
+  d.query = { pronounce: first.cursor }
+  await d.run(true)
+  d.action = null
+  d.cache = JSON.stringify({ ...JSON.parse(d.cache), index: 0 })
+  d.now += 24 * hour
+  d.query = { pronounce: second.cursor }
+  await d.run(true)
+  expect(d.cache).toBeNull()
+  expect(d.spoken).toEqual([])
+  expect(d.alerts.slice(1)).toEqual(Array(4).fill(expect.stringContaining('no longer current')))
+  expect(d.requests).toHaveLength(1)
+})
+
+it('handles failed playback and missing pairing without invoking setup', async () => {
+  const d = phone()
+  d.entries = [second]
+  await d.run(true)
+  d.query = { pronounce: second.cursor }
+  d.speechError = true
+  await d.run(true)
+  expect(d.alerts.at(-1)).toContain('Could not play')
+  d.speechError = false
+  d.secrets.clear()
+  await d.run(true)
+  expect(d.alerts.at(-1)).toContain('no longer current')
+  expect(d.spoken).toEqual([])
+  expect(d.requests).toHaveLength(1)
+})
 
 it('pairs only after successful authentication and keeps the token out of files and URLs', async () => {
   const d = phone()

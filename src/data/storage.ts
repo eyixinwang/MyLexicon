@@ -1,6 +1,6 @@
 import { isProvider, type Provider, type AIProfile } from '../ai/providerConfig'
 import { unwrap, openDB, type DBSchema, type IDBPDatabase } from 'idb'
-import type { Operation } from '../domain/model'
+import { deriveLibrary, type LibraryView, type Operation } from '../domain/model'
 import { planSentenceVersionRepairs } from '../domain/sentenceVersions'
 
 interface StoredOperation {
@@ -74,6 +74,13 @@ export async function bindSubject(subject: string): Promise<void> {
 
 export async function getOperations(): Promise<Operation[]> {
   return (await (await db()).getAll('operations')).map((item) => item.op)
+}
+
+// The log is append-only, including edits and deletions. Sync can change
+// the synced flag in place, but never the contents of an existing operation.
+export async function lookupLibrary(library: LibraryView, operationCount: number) {
+  if ((await (await db()).count('operations')) === operationCount) return library
+  return deriveLibrary(await getOperations())
 }
 
 export async function getPendingOperations(): Promise<Operation[]> {

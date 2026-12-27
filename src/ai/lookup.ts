@@ -1,4 +1,10 @@
-import { deriveLibrary, type EntryData, type EntryView, type Operation } from '../domain/model'
+import {
+  deriveLibrary,
+  type EntryData,
+  type EntryView,
+  type LibraryView,
+  type Operation,
+} from '../domain/model'
 import { searchEntries } from '../domain/search'
 import { validateQuery } from './entry'
 
@@ -7,13 +13,13 @@ type LookupResult =
 
 export async function resolveQuery(
   query: string,
-  operations: Operation[],
+  snapshot: LibraryView | Operation[],
   generate: (query: string) => Promise<EntryData>,
   useAI = false,
 ): Promise<LookupResult> {
   const text = validateQuery(query)
-  const library = deriveLibrary(operations)
-  const matches = searchEntries(library.entries, text)
+  const library = Array.isArray(snapshot) ? deriveLibrary(snapshot) : snapshot
+  const matches = searchEntries(library.entries, text, useAI ? 'exact' : 'lookup')
   if (matches.exact.length) return { source: 'saved', entries: matches.exact }
   const conflictMatches = library.conflicts.some((conflict) =>
     conflict.versions.some(
@@ -29,6 +35,7 @@ export async function resolveQuery(
             },
           ],
           text,
+          'exact',
         ).exact.length > 0,
     ),
   )

@@ -1,4 +1,4 @@
-// Safari may create the tab in the background while Shortcuts is finishing.
+// Safari may create the tab in the background while switching from Scriptable.
 // Start once on the first visible page, even if several wake-up events arrive.
 export function startWidgetLookup(run: () => void) {
   let pending = true

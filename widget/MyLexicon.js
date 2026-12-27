@@ -170,8 +170,33 @@ function pronunciation(entry) {
   return [uk && 'UK  ' + uk, us && 'US  ' + us].filter(Boolean).join('     ') || entry.pronunciation
 }
 
+function displayedEntry(state) {
+  if (!state || !state.entries) return
+  return state.bonus ? extraSentence(state.entries, state.index) : state.entries[state.index]
+}
+
+async function playWord(cursor) {
+  // Never speak text supplied by a URL, or a different card after rotation.
+  const entry = Keychain.contains(key) && displayedEntry(loadCache(Date.now()))
+  const alert = new Alert()
+  alert.title = 'MyLexicon Glance'
+  if (entry && entry.kind === 'word' && entry.cursor === cursor) {
+    try {
+      await Speech.speak(entry.text.trim())
+      return
+    } catch {
+      alert.message = 'Could not play this word. Tap the card to try the voices in MyLexicon.'
+    }
+  } else {
+    alert.message = 'This card is no longer current. Refresh Glance and tap the speaker again.'
+  }
+  alert.addAction('OK')
+  await alert.presentAlert()
+}
+
 function render(state) {
   const widget = new ListWidget()
+  const entry = displayedEntry(state)
   const large = config.runsInApp || config.widgetFamily === 'large'
   const color = (light, dark) => Color.dynamic(new Color(light), new Color(dark))
   const ink = color('#183E34', '#F7F2E5')
@@ -188,6 +213,24 @@ function render(state) {
     text.lineLimit = lines
     text.minimumScaleFactor = 0.75
   }
+  function wordLine(value, font, tint, lines, audio) {
+    if (!audio || entry.kind !== 'word' || (!large && config.widgetFamily !== 'medium')) {
+      return label(widget, value, font, tint, lines)
+    }
+    const row = widget.addStack()
+    row.centerAlignContent()
+    label(row, value, font, tint, lines)
+    row.addSpacer(5)
+    const speaker = row.addStack()
+    speaker.setPadding(4, 7, 4, 7)
+    speaker.backgroundColor = color('#EAF0E8', '#254139')
+    speaker.cornerRadius = 12
+    const icon = speaker.addImage(SFSymbol.named('speaker.wave.2.fill').image)
+    icon.imageSize = new Size(17, 16)
+    icon.tintColor = ink
+    const run = URLScheme.forRunningScript()
+    speaker.url = run + (run.includes('?') ? '&' : '?') + 'pronounce=' + entry.cursor
+  }
   function largeCard(entry) {
     const sentence = entry.kind === 'sentence'
     const part = !sentence && entry.partOfSpeech
@@ -200,7 +243,8 @@ function render(state) {
     const guidance = [...new Set([entry.register, entry.usage].filter(Boolean))].join('  ·  ')
     const dense = !!(example || ipa || guidance)
     // Save vertical space when a pronunciation or translation needs a second line.
-    const wraps = entry.text.length > 18 || entry.meaningZh.length > 15 || (ipa && ipa.length > 42)
+    const wrapIpa = ipa && ipa.length > (entry.kind === 'word' ? 35 : 42)
+    const wraps = entry.text.length > 18 || entry.meaningZh.length > 15 || wrapIpa
     const compact = example && wraps
     const size = entry.text.length > 65 ? 20 : wraps ? 23 : dense ? 28 : 32
     const lines = example ? 2 : dense ? 3 : 4
@@ -212,10 +256,10 @@ function render(state) {
       accent,
     )
     widget.addSpacer(dense ? 4 : 10)
-    label(widget, entry.text, new Font('Georgia', size), ink, lines)
+    wordLine(entry.text, new Font('Georgia', size), ink, lines, !ipa)
     if (ipa) {
       widget.addSpacer(3)
-      label(widget, ipa, Font.systemFont(compact ? 13 : 14), muted, ipa.length > 42 ? 2 : 1)
+      wordLine(ipa, Font.systemFont(compact ? 13 : 14), muted, wrapIpa ? 2 : 1, true)
     }
     widget.addSpacer(dense ? 5 : 12)
     label(
@@ -246,9 +290,6 @@ function render(state) {
       }
     }
   }
-  const entry =
-    state.entries &&
-    (state.bonus ? extraSentence(state.entries, state.index) : state.entries[state.index])
   // The cursor encodes the stable record ID. Keep credentials out of links.
   widget.url = entry ? site + '/#entry=' + entry.cursor : site
   const title = widget.addStack()
@@ -264,7 +305,7 @@ function render(state) {
     const kind = entry.kind.toUpperCase()
     if (large) largeCard(entry)
     else {
-      label(widget, entry.text, new Font('Georgia', entry.text.length > 30 ? 18 : 22), ink, 2)
+      wordLine(entry.text, new Font('Georgia', entry.text.length > 30 ? 18 : 22), ink, 2, true)
       widget.addSpacer(4)
       label(widget, entry.meaningZh || '尚未添加中文释义', Font.systemFont(15), muted, 2)
     }
@@ -291,12 +332,16 @@ function render(state) {
   return widget
 }
 
-const next = args.widgetAction && args.widgetAction.id === 'next'
-const state = next ? await rotate('next') : config.runsInApp ? await setup() : await rotate('auto')
-if (state) {
-  if (state.entries) files.writeString(path, JSON.stringify(state))
-  const widget = render(state)
-  if (config.runsInApp && !next) await widget.presentLarge()
-  else Script.setWidget(widget)
+if (config.runsInApp && args.queryParameters && args.queryParameters.pronounce !== undefined) {
+  await playWord(args.queryParameters.pronounce)
+} else {
+  const next = args.widgetAction && args.widgetAction.id === 'next'
+  const state = next ? await rotate('next') : config.runsInApp ? await setup() : await rotate('auto')
+  if (state) {
+    if (state.entries) files.writeString(path, JSON.stringify(state))
+    const widget = render(state)
+    if (config.runsInApp && !next) await widget.presentLarge()
+    else Script.setWidget(widget)
+  }
 }
 Script.complete()

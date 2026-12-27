@@ -39,33 +39,54 @@ const exactFields = (data: EntryData) => [
   ...(data.alternatives ?? []).map((alternative) => alternative.en),
 ]
 
-export function searchEntries(entries: EntryView[], query: string) {
+// Each saved revision has immutable data. A new revision gets a fresh key,
+// and obsolete records can be collected when their library is released.
+type SearchFields = { exact: string[]; extra?: string[] }
+const fields = new WeakMap<EntryData, SearchFields>()
+
+function indexed(data: EntryData) {
+  let row = fields.get(data)
+  if (!row) {
+    row = { exact: exactFields(data).filter(Boolean).map(normalizeQuery) }
+    fields.set(data, row)
+  }
+  return row
+}
+
+function relatedMatch(data: EntryData, term: string) {
+  const row = indexed(data)
+  if (row.exact.some((part) => part.includes(term))) return true
+  row.extra ??= [
+    data.definitionEn,
+    data.context,
+    data.usage,
+    data.register,
+    data.toneNotes,
+    data.notes,
+    data.partOfSpeech ?? '',
+    data.domain ?? '',
+    ...data.tags,
+    ...(data.examples ?? []).flatMap((example) => [example.en, example.zh]),
+    ...(data.alternatives ?? []).flatMap((alternative) => [
+      alternative.contextZh,
+      alternative.meaningNotesZh,
+    ]),
+  ]
+    .filter(Boolean)
+    .map(normalizeQuery)
+  return row.extra.some((part) => part.includes(term))
+}
+
+export function searchEntries(
+  entries: EntryView[],
+  query: string,
+  mode: 'all' | 'lookup' | 'exact' = 'all',
+) {
   const term = normalizeQuery(query)
   if (!term) return { exact: [] as EntryView[], related: [] as EntryView[] }
-  const exact = entries.filter((entry) =>
-    exactFields(entry.data).some((part) => normalizeQuery(part) === term),
-  )
+  const exact = entries.filter((entry) => indexed(entry.data).exact.includes(term))
+  if (mode === 'exact' || (mode === 'lookup' && exact.length)) return { exact, related: [] }
   const ids = new Set(exact.map((entry) => entry.id))
-  const related = entries.filter(
-    (entry) =>
-      !ids.has(entry.id) &&
-      [
-        ...exactFields(entry.data),
-        entry.data.definitionEn,
-        entry.data.context,
-        entry.data.usage,
-        entry.data.register,
-        entry.data.toneNotes,
-        entry.data.notes,
-        entry.data.partOfSpeech ?? '',
-        entry.data.domain ?? '',
-        ...entry.data.tags,
-        ...(entry.data.examples ?? []).flatMap((example) => [example.en, example.zh]),
-        ...(entry.data.alternatives ?? []).flatMap((alternative) => [
-          alternative.contextZh,
-          alternative.meaningNotesZh,
-        ]),
-      ].some((part) => normalizeQuery(part).includes(term)),
-  )
+  const related = entries.filter((entry) => !ids.has(entry.id) && relatedMatch(entry.data, term))
   return { exact, related }
 }
