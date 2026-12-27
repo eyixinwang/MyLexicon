@@ -58,6 +58,9 @@ function relatedMatch(data: EntryData, term: string) {
   if (row.exact.some((part) => part.includes(term))) return true
   row.extra ??= [
     data.definitionEn,
+    data.capture?.text ?? '',
+    data.capture?.title ?? '',
+    data.capture?.url ?? '',
     data.context,
     data.usage,
     data.register,
@@ -68,6 +71,8 @@ function relatedMatch(data: EntryData, term: string) {
     ...data.tags,
     ...(data.examples ?? []).flatMap((example) => [example.en, example.zh]),
     ...(data.alternatives ?? []).flatMap((alternative) => [
+      alternative.domainZh ?? '',
+      alternative.exampleEn ?? '',
       alternative.contextZh,
       alternative.meaningNotesZh,
     ]),

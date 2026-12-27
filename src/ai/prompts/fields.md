@@ -68,15 +68,23 @@ One natural English version suitable for both speech and writing when they use t
 
 ## alternatives
 
-Context-specific English options, with the canonical text first. Empty if alternatives add no useful distinction.
+Ranked English choices with text first. For Chinese translations include 2–4 useful choices whenever possible. May be empty for simple English lookups.
 
 ## alternatives.en
 
-A distinct natural English option.
+A distinct natural English option, without labels or explanations.
+
+## alternatives.domainZh
+
+Short Simplified Chinese domain or setting, e.g. 软件开发, 工作邮件, 日常交谈.
+
+## alternatives.exampleEn
+
+Short English collocation or example showing this word or phrase in use. Empty for a sentence.
 
 ## alternatives.contextZh
 
-Concise Chinese explanation of tone, formality, suitable setting, and emphasis.
+Concise Simplified Chinese guidance on when to choose this wording. Identify a specific cue such as the object, audience, formality or emphasis. Avoid quoting private source text.
 
 ## alternatives.meaningNotesZh
 

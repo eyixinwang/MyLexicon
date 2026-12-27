@@ -19,6 +19,17 @@
         event.data.id !== id
       )
         return
+      if (event.data.preview) {
+        if (message.request.action === 'explain')
+          void chrome.runtime
+            .sendMessage({
+              action: 'capture-preview',
+              requestId: message.request.requestId,
+              preview: event.data.preview,
+            })
+            .catch(() => {})
+        return
+      }
       finish(event.data)
     }
     window.addEventListener('message', receive)
@@ -31,7 +42,7 @@
       timeoutMs,
     )
     window.postMessage(
-      { channel: 'mylexicon:capture:request:v1', id, request: message.request },
+      { channel: 'mylexicon:capture:request:v1', id, stream: true, request: message.request },
       location.origin,
     )
     return true

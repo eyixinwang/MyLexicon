@@ -1,8 +1,8 @@
 import { providers, type Provider } from './providerConfig'
-import { emptyEntry, type EntryData } from '../domain/model'
+import { emptyEntry, type EntryData, type TranslationAlternative } from '../domain/model'
 import { isEntryData } from '../domain/validation'
-import { normalizeSentenceVersions } from '../domain/sentenceVersions'
-import { fieldDescription } from './prompts'
+import { normalizeSentenceVersions, versionTextKey } from '../domain/sentenceVersions'
+import { fieldDescription, lookupInstructions } from './prompts'
 
 export const QUERY_LIMIT = 5000
 
@@ -46,11 +46,13 @@ const properties = {
       type: 'object',
       properties: {
         en: stringField('alternatives.en'),
+        domainZh: stringField('alternatives.domainZh'),
+        exampleEn: stringField('alternatives.exampleEn'),
         contextZh: stringField('alternatives.contextZh'),
         medium: { type: 'string', enum: ['spoken', 'written', 'both'] },
         meaningNotesZh: stringField('alternatives.meaningNotesZh'),
       },
-      required: ['en', 'contextZh', 'medium', 'meaningNotesZh'],
+      required: ['en', 'domainZh', 'exampleEn', 'contextZh', 'medium', 'meaningNotesZh'],
       additionalProperties: false,
     },
   },
@@ -77,11 +79,52 @@ export interface ReadingContext {
   context: string
 }
 
+export const isChineseSelection = (text: string) => /\p{Script=Han}/u.test(text)
+
+export function entrySpec(query: string, reading: boolean) {
+  return {
+    instructions: lookupInstructions(reading, isChineseSelection(query)),
+    schema: LEXICON_SCHEMA,
+  }
+}
+
+export type SpecLoader = (query: string, reading: boolean) => Promise<ReturnType<typeof entrySpec>>
+
+export function readingEntry(entry: EntryData, query: string, reading?: ReadingContext) {
+  if (!reading) return entry
+  return {
+    ...entry,
+    text: isChineseSelection(query) ? entry.text : query.trim(),
+    context: reading.context.trim(),
+  }
+}
+
 export function lookupInput(query: string, reading?: ReadingContext) {
   const context = reading?.context.trim() ?? ''
   if (context.length > QUERY_LIMIT) throw new Error('Keep reading context within 5000 characters.')
   const text = validateQuery(query)
   return reading ? JSON.stringify({ selectedText: text, surroundingText: context }) : text
+}
+
+// JSON-mode models sometimes return only the other choices or repeat a version.
+function rankedChoices(entry: EntryData) {
+  const choices = new Map<string, TranslationAlternative>()
+  for (const option of entry.alternatives ?? []) {
+    const key = versionTextKey(option.en)
+    if (!choices.has(key)) choices.set(key, { ...option, en: option.en.trim() })
+  }
+  if (!choices.size) return []
+  const key = versionTextKey(entry.text)
+  const first = choices.get(key) ?? {
+    contextZh: entry.register.trim() || entry.meaningZh.slice(0, 1000),
+    medium: entry.medium ?? 'both',
+    meaningNotesZh: '',
+  }
+  choices.delete(key)
+  return [{ ...first, en: entry.text }, ...choices.values()].slice(
+    0,
+    properties.alternatives.maxItems,
+  )
 }
 
 export function parseGeneratedEntry(
@@ -115,12 +158,13 @@ export function parseGeneratedEntry(
     !/[a-z]/i.test(candidate.text) ||
     !candidate.meaningZh.trim() ||
     (candidate.examples?.length ?? 0) > 3 ||
-    (candidate.alternatives?.length ?? 0) > 6 ||
+    (candidate.alternatives?.length ?? 0) > properties.alternatives.maxItems ||
     candidate.alternatives?.some(
       (alternative) => !/[a-z]/i.test(alternative.en) || !alternative.contextZh.trim(),
     ) ||
     candidate.tags.length > 8
   )
     throw new Error(`${providers[provider].label} returned an invalid entry. Nothing was saved.`)
-  return normalizeSentenceVersions({ ...candidate, text: candidate.text.trim() })
+  const entry = normalizeSentenceVersions({ ...candidate, text: candidate.text.trim() })
+  return isChineseSelection(query) ? { ...entry, alternatives: rankedChoices(entry) } : entry
 }

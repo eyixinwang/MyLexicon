@@ -7,6 +7,7 @@ All models use the same instructions. Edit the files according to the task.
 | [tutor.md](tutor.md) | Every request, including tone, grammar, pronunciation and examples |
 | [translation.md](translation.md) | Ordinary lookups and translation alternatives |
 | [reading.md](reading.md) | Text selected in the browser and its surrounding passage |
+| [chinese.md](chinese.md) | Additional guidance when the query or selected text includes Chinese |
 | [fields.md](fields.md) | Descriptions of the shared response fields |
 
 ## Test a change locally

@@ -32,6 +32,7 @@ function worker() {
   const chrome = {
     runtime: {
       id: 'extension-id',
+      getURL: (path) => 'chrome-extension://extension-id/' + path,
       onMessage: event(),
       onInstalled: event(),
       openOptionsPage: vi.fn(),
@@ -54,10 +55,10 @@ function worker() {
     storage: {
       local: { get: vi.fn(async () => ({ serviceUrl: DEFAULT_SERVICE })) },
       session: {
-        get: async (key) => ({ [key]: session[key] }),
+        get: async (key) => (key === null ? { ...session } : { [key]: session[key] }),
         set: async (data) => Object.assign(session, data),
         remove: async (key) => {
-          delete session[key]
+          for (const k of [key].flat()) delete session[k]
         },
       },
     },
@@ -71,6 +72,7 @@ function worker() {
     setInterval,
     clearInterval,
     setTimeout,
+    Date,
   })
   async function request(
     value,
@@ -110,6 +112,78 @@ describe('extension routing and permissions', () => {
     expect(isServiceTab('https://wrong.example/other/', DEFAULT_SERVICE)).toBe(false)
     expect(isServiceTab(`${DEFAULT_SERVICE}extra/`, DEFAULT_SERVICE)).toBe(false)
   })
+  it('prefers an AI-ready service, forwards only its preview and expires stale session routes', async () => {
+    const f = worker()
+    f.session['preview:old'] = { expires: 0 }
+    const sender = { id: 'extension-id', tab: { id: 5 }, frameId: 2, url: 'https://example.org/' }
+    const forwarded = []
+    f.chrome.tabs.sendMessage.mockImplementation(async (id, message, options) => {
+      if (message.channel === 'mylexicon-preview') {
+        forwarded.push({ id, message, options })
+        return
+      }
+      if (message.request.action === 'ping')
+        return { ok: true, result: { ready: true, version: 2, aiReady: id === 11 } }
+      expect(id).toBe(11)
+      for (const tab of [10, 11])
+        f.chrome.runtime.onMessage.listeners[0](
+          {
+            action: 'capture-preview',
+            requestId: 'reading',
+            preview: { text: 'flux', meaningZh: '通量' },
+          },
+          { id: 'extension-id', tab: { id: tab }, url: DEFAULT_SERVICE },
+          () => {},
+        )
+      return { ok: true, result: { token: 'abc' } }
+    })
+    await f.request({ action: 'explain', requestId: 'reading' }, sender)
+    expect(forwarded).toMatchObject([
+      {
+        id: 5,
+        message: { requestId: 'reading', preview: { meaningZh: '通量' } },
+        options: { frameId: 2 },
+      },
+    ])
+    expect(f.session['preview:abc'].tabId).toBe(11)
+    expect(f.session['preview:old']).toBeUndefined()
+  })
+  it('stops before sending selections to locked tabs or Quick Save to an old service', async () => {
+    const f = worker()
+    expect(await f.request({ action: 'quick' })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('更新'),
+    })
+    f.chrome.tabs.sendMessage.mockResolvedValue({ ok: true, result: { locked: true } })
+    expect(await f.request({ action: 'explain' })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('登录'),
+    })
+    expect(f.chrome.tabs.sendMessage.mock.calls.every(([, m]) => m.request.action === 'ping')).toBe(
+      true,
+    )
+  })
+  it('routes Quick Save to the selected frame and keeps Explain a separate command', async () => {
+    const f = worker()
+    const tab = { id: 22, url: 'https://example.com/' }
+    f.chrome.tabs.sendMessage.mockResolvedValue({ shown: true })
+    f.chrome.commands.onCommand.listeners[0]('quick-save', tab)
+    f.chrome.contextMenus.onClicked.listeners[0](
+      { menuItemId: 'explain-selection', selectionText: 'reading', frameId: 3 },
+      tab,
+    )
+    await vi.waitFor(() => expect(f.chrome.tabs.sendMessage).toHaveBeenCalledTimes(2))
+    expect(f.chrome.tabs.sendMessage).toHaveBeenCalledWith(
+      22,
+      { channel: 'mylexicon-show', text: '', quick: true },
+      { frameId: 0 },
+    )
+    expect(f.chrome.tabs.sendMessage).toHaveBeenCalledWith(
+      22,
+      { channel: 'mylexicon-show', text: 'reading', quick: false },
+      { frameId: 3 },
+    )
+  })
   it('routes a save and discard to the original service tab even after another service tab becomes active', async () => {
     const f = worker()
     await f.request({ action: 'explain', requestId: 'lookup-id', input: {} })
@@ -121,6 +195,7 @@ describe('extension routing and permissions', () => {
     expect(f.chrome.tabs.sendMessage).toHaveBeenLastCalledWith(
       10,
       expect.objectContaining({ request: { action: 'save', token: 'preview-token' } }),
+      { frameId: 0 },
     )
     await f.request({ action: 'discard', token: 'preview-token' })
     expect(f.session['preview:preview-token']).toBeUndefined()

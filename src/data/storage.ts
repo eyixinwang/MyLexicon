@@ -1,6 +1,7 @@
 import { isProvider, type Provider, type AIProfile } from '../ai/providerConfig'
 import { unwrap, openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import { deriveLibrary, type LibraryView, type Operation } from '../domain/model'
+import { isOperation } from '../domain/validation'
 import { planSentenceVersionRepairs } from '../domain/sentenceVersions'
 
 interface StoredOperation {
@@ -114,18 +115,14 @@ export async function addLocalOperation(op: Operation): Promise<void> {
   notifyChanged()
 }
 
-// A capture save can be retried after its response channel disappears.
-// Check and write in one transaction so retrying never adds another entry.
-export async function addLocalOperationOnce(op: Operation): Promise<void> {
+// Serialize capture, enrichment and undo against edits from other tabs.
+export async function commitCapture(plan: import('../capture/service').CaptureMutation) {
   const tx = (await db()).transaction('operations', 'readwrite')
-  const existing = await tx.store.get(op.id)
-  if (existing && JSON.stringify(existing.op) !== JSON.stringify(op)) {
-    tx.abort()
-    throw new Error('This capture ID already belongs to a different change.')
-  }
-  if (!existing) await tx.store.add({ id: op.id, op, synced: false })
+  const op = plan((await tx.store.getAll()).map((item) => item.op))
+  if (op && !isOperation(op)) throw new Error('Invalid capture. Nothing was saved.')
+  if (op) await tx.store.add({ id: op.id, op, synced: false })
   await tx.done
-  if (!existing) notifyChanged()
+  if (op) notifyChanged()
 }
 
 export async function addImportedOperations(ops: Operation[]): Promise<number> {

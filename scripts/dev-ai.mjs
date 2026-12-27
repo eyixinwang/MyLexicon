@@ -31,10 +31,10 @@ async function close() {
 try {
   const { localAI } = await vite.ssrLoadModule('/src/server/localAI.ts')
   mkdirSync('.state/development', { recursive: true, mode: 0o700 })
-  app = localAI('.state/development/ai.db', async (reading) => {
+  app = localAI('.state/development/ai.db', async (query, reading) => {
     // Reload the current Markdown and schema without replacing the active grant.
-    const { entrySpec } = await vite.ssrLoadModule('/src/ai/chatgpt/openai.ts')
-    return entrySpec(reading)
+    const { entrySpec } = await vite.ssrLoadModule('/src/ai/entry.ts')
+    return entrySpec(query, reading)
   })
   app.callback.listen(1455, host)
   await once(app.callback, 'listening')

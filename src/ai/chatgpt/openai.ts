@@ -2,10 +2,14 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose'
 import { EventSourceParserStream } from 'eventsource-parser/stream'
-import { lookupInput, LEXICON_SCHEMA, parseGeneratedEntry, type ReadingContext } from '../entry'
+import {
+  entrySpec,
+  readingEntry,
+  lookupInput,
+  parseGeneratedEntry,
+  type ReadingContext,
+} from '../entry'
 import { previewReader, type LookupPreview } from './preview'
-
-import { lookupInstructions } from '../prompts'
 
 const issuer = 'https://auth.openai.com'
 const api = 'https://api.openai.com/v1'
@@ -192,10 +196,6 @@ export async function listPlanModels(access: string, signal: AbortSignal) {
   )
 }
 
-export function entrySpec(reading: boolean) {
-  return { instructions: lookupInstructions(reading), schema: LEXICON_SCHEMA }
-}
-
 export async function generatePlanEntry(
   access: string,
   query: string,
@@ -203,7 +203,7 @@ export async function generatePlanEntry(
   signal: AbortSignal,
   reading?: ReadingContext,
   onPreview?: (preview: LookupPreview) => void,
-  spec = entrySpec(!!reading),
+  spec = entrySpec(query, !!reading),
 ) {
   const preview = onPreview && previewReader(onPreview)
   const response = await send(access, signal, {
@@ -256,7 +256,7 @@ export async function generatePlanEntry(
           'chatgpt',
         )
         if (entry.source) entry.source = { ...entry.source, provider: 'openai', plan: 'chatgpt' }
-        return reading ? { ...entry, text: query.trim(), context: reading.context.trim() } : entry
+        return readingEntry(entry, query, reading)
       } catch {
         throw new PlanError('ChatGPT returned an invalid entry. Nothing was saved.')
       }

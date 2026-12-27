@@ -10,6 +10,8 @@ export interface UsageExample {
 
 export interface TranslationAlternative {
   en: string
+  domainZh?: string
+  exampleEn?: string
   contextZh: string
   medium: UsageMedium
   meaningNotesZh: string
@@ -49,6 +51,7 @@ export interface EntryData {
   alternatives?: TranslationAlternative[]
   source?: EntrySource
   collection?: 'library' | 'revisit'
+  encounters?: number
   capture?: {
     text: string
     context: string
@@ -60,6 +63,9 @@ export interface EntryData {
 
 // Missing collection means Library for existing backups and synced entries.
 export const isRevisitEntry = (data: EntryData) => data.collection === 'revisit'
+
+export const needsExplanation = (data: EntryData) =>
+  isRevisitEntry(data) && !!data.capture && !data.meaningZh.trim()
 
 export const entryCategory = (kind: EntryKind): EntryCategory =>
   kind === 'sentence' ? 'sentences' : 'expressions'

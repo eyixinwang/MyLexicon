@@ -61,6 +61,49 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('serializes concurrent Quick Saves and syncs a single capture with both encounters', async () => {
+  server()
+  const laptop = await device()
+  const { createCaptureService } = await import('../capture/service')
+  const service = createCaptureService({
+    state: () => ({ deviceId: 'laptop', ready: true, locked: false }),
+    operations: laptop.getOperations,
+    commit: laptop.commitCapture,
+    changed: async () => {},
+    generate: async () => {
+      throw new Error('unexpected provider call')
+    },
+  })
+  try {
+    const input = {
+      text: 'flux',
+      context: 'Magnetic flux.',
+      url: 'https://example.org/?q=private',
+      title: 'Physics',
+    }
+    await Promise.all(
+      ['a', 'b', 'a'].map((requestId) => service.handle({ action: 'quick', input, requestId })),
+    )
+    await laptop.sync()
+    const phone = await device()
+    await phone.sync()
+    const view = deriveLibrary(await phone.getOperations())
+    expect(view.conflicts).toHaveLength(0)
+    expect(view.entries).toMatchObject([
+      {
+        data: {
+          collection: 'revisit',
+          encounters: 2,
+          meaningZh: '',
+          capture: { url: 'https://example.org/' },
+        },
+      },
+    ])
+  } finally {
+    service.dispose()
+  }
+})
+
 it('moves previously uploaded browser entries, pages a large import and round-trips reviews on another device', async () => {
   const old = entry('prior')
   const { request } = server()

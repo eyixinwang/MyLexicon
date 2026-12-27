@@ -15,8 +15,8 @@ import {
 } from '../ai/chatgpt/client'
 import type { LookupPreview } from '../ai/chatgpt/preview'
 import { providers, sourceLabel, type AIProfile } from '../ai/providerConfig'
-import { QUERY_LIMIT } from '../ai/entry'
-import { resolveQuery } from '../ai/lookup'
+import { isChineseSelection, QUERY_LIMIT } from '../ai/entry'
+import { resolveQuery, type LookupMode } from '../ai/lookup'
 import { startWidgetLookup } from '../data/widgetLookup'
 import { type EntryData, type EntryView, type LibraryView } from '../domain/model'
 import { EntryEditor } from './EntryEditor'
@@ -28,7 +28,7 @@ interface Props {
   widgetQuery: string
   profile: AIProfile
   enabled: boolean
-  onSave: (data: EntryData) => Promise<EntryView>
+  onSave: (data: EntryData, asNew: boolean) => Promise<EntryView>
   onManual: (text: string) => void
   onSettings: () => void
   renderEntry: (entry: EntryView) => ReactNode
@@ -60,6 +60,7 @@ export function AIQuery({
     entries: EntryView[]
   }>()
   const [draft, setDraft] = useState<EntryData>()
+  const [comparison, setComparison] = useState(false)
   const [preview, setPreview] = useState<LookupPreview>()
   const [editing, setEditing] = useState(false)
   const controller = useRef<AbortController | null>(null)
@@ -74,12 +75,13 @@ export function AIQuery({
   }, [widgetQuery, enabled])
   useEffect(() => () => controller.current?.abort(), [])
 
-  async function run(text: string, useAI = false) {
+  async function run(text: string, mode: LookupMode = 'saved-first') {
     if (busyRef.current || !enabled) return
     busyRef.current = true
     setBusy(true)
     setError('')
-    setResult(undefined)
+    setComparison(mode === 'compare')
+    if (mode !== 'compare') setResult(undefined)
     setDraft(undefined)
     setEditing(false)
     const abort = new AbortController()
@@ -113,7 +115,7 @@ export function AIQuery({
           clearTimeout(timeout)
           return data
         },
-        useAI,
+        mode,
       )
       if (abort.signal.aborted) throw new Error('Query cancelled. Nothing was saved.')
       if (resolved.source !== 'generated') {
@@ -149,7 +151,7 @@ export function AIQuery({
     setError('')
     setDraft(data)
     try {
-      const entry = await onSave(data)
+      const entry = await onSave(data, comparison)
       setDraft(undefined)
       setEditing(false)
       setResult({
@@ -292,7 +294,9 @@ export function AIQuery({
             <p className="helper query-submitted">For “{draft.source?.query ?? query.trim()}”</p>
           )}
           <p className="draft-prompt">
-            Would you like to save this response or make changes first?
+            {comparison
+              ? 'Saving creates a separate entry. Your original stays unchanged.'
+              : 'Would you like to save this response or make changes first?'}
           </p>
           {editing ? (
             <div className="draft-editor">
@@ -316,7 +320,7 @@ export function AIQuery({
                   disabled={busy || !enabled}
                   onClick={() => void saveDraft(draft).catch(() => undefined)}
                 >
-                  {busy ? 'Saving…' : 'Save response'}
+                  {busy ? 'Saving…' : comparison ? 'Save as new entry' : 'Save response'}
                 </button>
                 <button
                   className="button secondary"
@@ -348,21 +352,32 @@ export function AIQuery({
         <div className="query-results">
           <div className="query-result-heading" role="status">
             <strong>
-              {result.source === 'saved'
-                ? 'Already in your lexicon'
-                : result.source === 'related'
-                  ? 'Related entries in your lexicon'
-                  : 'Saved to your lexicon'}
+              {result.source === 'saved' && draft
+                ? 'Your saved translation'
+                : result.source === 'saved'
+                  ? 'Already in your lexicon'
+                  : result.source === 'related'
+                    ? 'Related entries in your lexicon'
+                    : 'Saved to your lexicon'}
             </strong>
             <span className="muted small">
-              {result.source === 'generated' ? 'AI generated' : 'No AI request used'}
+              {result.source === 'generated' ? 'AI generated' : !comparison && 'No AI request used'}
             </span>
           </div>
           {!compact && <p className="helper query-submitted">For “{result.query}”</p>}
+          {result.source === 'saved' && isChineseSelection(result.query) && !draft && (
+            <button
+              className="text-button"
+              disabled={busy || !enabled}
+              onClick={() => void run(result.query, 'compare')}
+            >
+              Compare with AI →
+            </button>
+          )}
           {result.source === 'related' && (
             <p className="helper">
               If these don’t answer your query,{' '}
-              <button className="text-button" onClick={() => void run(result.query, true)}>
+              <button className="text-button" onClick={() => void run(result.query, 'exact')}>
                 ask AI for this expression →
               </button>
             </p>

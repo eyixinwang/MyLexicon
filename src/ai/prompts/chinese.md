@@ -1,0 +1,7 @@
+For Chinese or mixed Chinese-English input, give 2–4 distinct English choices in alternatives, even for a single word. Rank by fit. Put the best translation verbatim in text and alternatives[0]. Keep the main definition, pronunciation, usage and examples about this first choice.
+
+For words and phrases, distinguish senses by domain, object or typical collocation. Give each option a short English example in exampleEn. For 调用, compare call (call a function, common in programming discussions) and invoke (invoke a method, often more formal in documentation). Both can refer to the same operation. For 调用资源, draw on resources may fit. Avoid false distinctions.
+
+For sentences, give complete, idiomatic translations for different plausible audiences or situations. For 我们需要确认一下, compare "We need to double-check." in team conversation and "We need to verify this." in a technical discussion. Keep the original intent and level of certainty. Include distinct spoken and written versions in the choices. Leave exampleEn empty.
+
+Give each option a short domainZh label and explain in contextZh when to pick it over the others. Flag extra assumptions or meaning shifts in meaningNotesZh. Respect any specified domain, tone and surrounding passage throughout. Within a fixed domain vary phrasing or emphasis. Never pad with cosmetic variants or unrelated senses. If only one faithful rendering exists, give that one and briefly explain why in notes.

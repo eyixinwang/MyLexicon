@@ -17,6 +17,7 @@ import {
 import {
   deriveLibrary,
   isRevisitEntry,
+  needsExplanation,
   entryCategory,
   newEntryOperation,
   newReviewOperation,
@@ -29,12 +30,13 @@ import {
 import { filterLibraryEntries, type UsageFilter } from './domain/search'
 import { entryVersions, normalizeSentenceVersions, versionTextKey } from './domain/sentenceVersions'
 import { resolveQuery } from './ai/lookup'
+import { isChineseSelection } from './ai/entry'
 import { isDue } from './domain/review'
 import { parseOperations } from './domain/validation'
 import {
   addImportedOperations,
   addLocalOperation,
-  addLocalOperationOnce,
+  commitCapture,
   getDeviceId,
   readAIProfile,
   getLastSyncedAt,
@@ -50,12 +52,33 @@ import { linkedEntryId, linkedSearchId } from './data/entryLink'
 import { AccountGate } from './components/AccountGate'
 import { canConnect, connectionHint, lookupAI } from './ai/providerClient'
 import { initialProfile, sourceLabel } from './ai/providerConfig'
+import { checkSharedConnection, chatGPTStatus } from './ai/chatgpt/client'
+import type { LookupPreview } from './ai/chatgpt/preview'
 import { createCaptureService } from './capture/service'
 import { listenForCapture } from './capture/bridge'
 import { Revisit } from './components/Revisit'
 
 type Page = 'lookup' | 'library' | 'revisit' | 'review' | 'settings'
 type EditorState = { entry?: EntryView; initialText?: string } | null
+
+async function explainReading(
+  input: { text: string; context: string },
+  signal: AbortSignal,
+  onPreview?: (value: LookupPreview) => void,
+) {
+  const profile = await readAIProfile()
+  if (!navigator.onLine) throw new Error('You’re offline. Save the selection and explain it later.')
+  if (
+    !localPreview &&
+    profile.provider === 'chatgpt' &&
+    chatGPTStatus().enabled &&
+    !canConnect(profile)
+  )
+    await checkSharedConnection(signal)
+  if (!canConnect(profile)) throw new Error(connectionHint(profile))
+  signal.throwIfAborted()
+  return lookupAI(input.text, profile, signal, { context: input.context }, onPreview)
+}
 
 function errorText(value: unknown) {
   return value instanceof Error ? value.message : 'Something went wrong. Please try again.'
@@ -114,13 +137,13 @@ export function EntryCard({
         </p>
       )}
       {entry.data.definitionEn && <p className="definition">{entry.data.definitionEn}</p>}
-      <TranslationAlternatives alternatives={data.alternatives} />
+      <TranslationAlternatives alternatives={data.alternatives} canonical={data.text} />
       <EntryVersions
         data={data}
         canonicalAlreadyVisible={data.kind !== 'sentence' || !data.meaningZh}
       />
       {entry.data.context && <p className="context">“{entry.data.context}”</p>}
-      {entry.data.capture && (
+      {entry.data.capture?.url && (
         <p className="capture-source">
           From{' '}
           <a href={entry.data.capture.url} target="_blank" rel="noopener noreferrer">
@@ -289,8 +312,8 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
   const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const syncAgain = useRef(false)
   const lifetime = useRef(new AbortController())
-  const captureState = useRef({ ready, locked: false, deviceId })
-  captureState.current = { ready, locked: false, deviceId }
+  const captureState = useRef({ ready, until: account.until, deviceId })
+  captureState.current = { ready, until: account.until, deviceId }
   const captureChanged = useRef<() => Promise<void>>(async () => {})
   const afterSentenceRepair = useRef<() => void>(() => {})
 
@@ -409,16 +432,14 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
   }
   useEffect(() => {
     const service = createCaptureService({
-      state: () => captureState.current,
-      operations: getOperations,
-      generate: async (input, signal) => {
-        const settings = await readAIProfile()
-        if (!canConnect(settings)) throw new Error(connectionHint(settings))
-        if (!navigator.onLine)
-          throw new Error('You are offline. This contextual explanation needs an AI connection.')
-        return lookupAI(input.text, settings, signal, { context: input.context })
+      state: () => ({ ...captureState.current, locked: Date.now() >= captureState.current.until }),
+      aiReady: async () => {
+        const profile = await readAIProfile()
+        return !!profile.model && canConnect(profile)
       },
-      persist: addLocalOperationOnce,
+      operations: getOperations,
+      generate: explainReading,
+      commit: commitCapture,
       changed: () => captureChanged.current(),
     })
     const stop = listenForCapture(service.handle)
@@ -492,18 +513,20 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
     return { id, revision: op.id, updatedAt: op.at, data: normalized }
   }
 
-  async function saveGeneratedEntry(value: EntryData): Promise<EntryView> {
+  async function saveGeneratedEntry(value: EntryData, asNew: boolean): Promise<EntryView> {
     // Check for new operations after the network request before saving.
     const current = await getLookupLibrary()
     const byQuery = await resolveQuery(
       value.source?.query ?? value.text,
       current,
       async () => value,
-      true,
+      asNew ? 'compare' : 'exact',
     )
     if (byQuery.source === 'saved') return byQuery.entries[0]
-    const byText = await resolveQuery(value.text, current, async () => value, true)
-    if (byText.source === 'saved') return byText.entries[0]
+    const byText = await resolveQuery(value.text, current, async () => value, 'exact')
+    // Different Chinese senses can share an English headword, e.g. 打电话 and 调用.
+    if (byText.source === 'saved' && !isChineseSelection(value.source?.query ?? ''))
+      return byText.entries[0]
     return saveEntry(value)
   }
 
@@ -524,8 +547,28 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
     }
   }
 
+  async function acceptExplanation(entry: EntryView, data: EntryData) {
+    await commitCapture((ops) => {
+      if (Date.now() >= captureState.current.until || lifetime.current.signal.aborted)
+        throw new Error('Sign in again.')
+      const current = deriveLibrary(ops).entries.find((e) => e.id === entry.id)
+      if (current?.revision !== entry.revision)
+        throw new Error('This capture changed. Open its latest version.')
+      return newEntryOperation(
+        entry.id,
+        [entry.revision],
+        normalizeSentenceVersions(data),
+        deviceId,
+      )
+    })
+    await refresh()
+    queueSync()
+    setMessage('Explanation saved. Find it in Revisit → Ready.')
+  }
+
   async function finishRevisit(entry: EntryView, practice: boolean) {
     try {
+      if (needsExplanation(entry.data)) throw new Error('Add a meaning in Revisit first.')
       await saveEntry({ ...entry.data, collection: 'library', practiceEnabled: practice }, entry)
       setMessage(practice ? 'Moved to Library and added to practice.' : 'Moved to Library.')
     } catch (reason) {
@@ -654,7 +697,9 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
         <div className="sidebar-foot">
           <div className={'status-dot ' + (localPreview ? '' : 'connected')} />
           <div>
-            <b>{localAI ? 'Local AI testing' : localPreview ? 'Local preview' : 'Private library'}</b>
+            <b>
+              {localAI ? 'Local AI testing' : localPreview ? 'Local preview' : 'Private library'}
+            </b>
             <small>{account.email}</small>
           </div>
         </div>
@@ -710,7 +755,11 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                     onDelete={() => void removeEntry(linkedEntry)}
                   />
                   <div className="button-row">
-                    {isRevisitEntry(linkedEntry.data) ? (
+                    {needsExplanation(linkedEntry.data) ? (
+                      <button className="button primary" onClick={() => setPage('revisit')}>
+                        Explain in Revisit
+                      </button>
+                    ) : isRevisitEntry(linkedEntry.data) ? (
                       <>
                         <button
                           className="button primary"
@@ -992,6 +1041,10 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
               entries={revisitEntries}
               onEdit={(entry) => setEditor({ entry })}
               onDelete={(entry) => void removeEntry(entry)}
+              explain={explainReading}
+              accept={acceptExplanation}
+              renderDraft={(data) => <EntryCard entry={{ data }} draft />}
+              allEntries={library.entries}
               onFinish={finishRevisit}
               renderDetails={(entry) => <EntryCard entry={entry} />}
               onSettings={() => setPage('settings')}
@@ -1070,7 +1123,9 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                 <span className="eyebrow">MAKE IT YOURS</span>
                 <h1>Settings</h1>
                 <p>
-                  {localPreview?'Preview the app with a library stored only in this browser.':'Your browser saves edits first and syncs them with your private server when online.'}
+                  {localPreview
+                    ? 'Preview the app with a library stored only in this browser.'
+                    : 'Your browser saves edits first and syncs them with your private server when online.'}
                 </p>
               </div>
               <div className="settings-grid">
@@ -1079,8 +1134,8 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                   <span className="eyebrow">KEEP YOUR READING FLOW</span>
                   <h2>Browser capture</h2>
                   <p>
-                    Select a word, phrase, or sentence in Chrome or Edge, then use MyLexicon Capture
-                    to see its meaning in Chinese. Keep interesting expressions in Revisit.
+                    Select English or Chinese text in Chrome or Edge. Press Alt + L to explain it,
+                    or Alt + Shift + L to save to Revisit without AI. On Mac, use Option for Alt.
                   </p>
                   <a
                     className="button secondary"
@@ -1100,7 +1155,7 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                   </code>
                   <p className="helper">
                     Use your selected AI provider. The service must be open and unlocked in the same
-                    browser profile; capture can open a background service tab. New explanations
+                    browser profile. Capture can open a background service tab. New explanations
                     send only your selection and a short surrounding passage to that provider.
                   </p>
                 </section>
@@ -1214,9 +1269,10 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
               <section className="privacy-note">
                 <strong>About privacy</strong>
                 <p>
-                  {!localPreview&&'Your private server stores your entries, review history and saved reading context. '}
+                  {!localPreview &&
+                    'Your private server stores your entries, review history and saved reading context. '}
                   This browser keeps an unencrypted local copy for offline edits. Use a trusted
-                  device and a screen lock. Only submitted lookups and captures use the selected AI
+                  device and a screen lock. Only new AI lookups and explanations use the selected AI
                   provider.
                 </p>
               </section>

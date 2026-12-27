@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MyLexicon · 阅读助手</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <main class="reader-panel">
+      <span class="eyebrow">MYLEXICON · 阅读助手</span>
+      <form>
+        <label for="selection">英文或中文</label>
+        <textarea
+          id="selection"
+          maxlength="5000"
+          rows="4"
+          placeholder="可粘贴 PDF 中的文字…"
+          required
+        ></textarea>
+        <button>中英释义</button>
+        <button id="collect" type="button" class="secondary">快速收藏</button>
+      </form>
+      <div id="reader"></div>
+      <p class="hint">从网页右键菜单选择「侧栏阅读」，或粘贴文字。快速收藏不会请求 AI。</p>
+    </main>
+    <script src="capture.js"></script>
+    <script src="panel.js"></script>
+  </body>
+</html>

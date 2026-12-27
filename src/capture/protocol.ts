@@ -12,8 +12,8 @@ export interface CaptureInput {
 
 export type CaptureRequest =
   | { action: 'ping' }
-  | { action: 'explain'; requestId: string; input: CaptureInput }
-  | { action: 'save' | 'discard'; token: string }
+  | { action: 'explain' | 'quick'; requestId: string; input: CaptureInput }
+  | { action: 'save' | 'discard' | 'undo'; token: string }
   | { action: 'cancel'; requestId: string }
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -24,17 +24,25 @@ const identifier = (value: unknown): value is string =>
 export function parseCaptureRequest(value: unknown): CaptureRequest {
   if (!record(value)) throw new Error('Invalid capture request.')
   if (value.action === 'ping') return { action: 'ping' }
-  if ((value.action === 'save' || value.action === 'discard') && identifier(value.token))
+  if (
+    (value.action === 'save' || value.action === 'discard' || value.action === 'undo') &&
+    identifier(value.token)
+  )
     return { action: value.action, token: value.token }
   if (value.action === 'cancel' && identifier(value.requestId))
     return { action: 'cancel', requestId: value.requestId }
-  if (value.action !== 'explain' || !identifier(value.requestId) || !record(value.input))
+  if (
+    (value.action !== 'explain' && value.action !== 'quick') ||
+    !identifier(value.requestId) ||
+    (value.action === 'quick' && value.requestId.length > 98) ||
+    !record(value.input)
+  )
     throw new Error('Invalid capture request.')
   const input = value.input
   if (
     typeof input.text !== 'string' ||
     !input.text.trim() ||
-    !/[a-z]/i.test(input.text) ||
+    !/[a-z\p{Script=Han}]/iu.test(input.text) ||
     input.text.length > QUERY_LIMIT ||
     typeof input.context !== 'string' ||
     input.context.length > QUERY_LIMIT ||
@@ -44,6 +52,12 @@ export function parseCaptureRequest(value: unknown): CaptureRequest {
     input.url.length > 2000
   )
     throw new Error('Select a word or sentence within 5000 characters.')
+  if (!input.url)
+    return {
+      action: value.action,
+      requestId: value.requestId,
+      input: { text: input.text.trim(), context: '', title: '', url: '' },
+    }
   let url: URL
   try {
     url = new URL(input.url)
@@ -52,10 +66,12 @@ export function parseCaptureRequest(value: unknown): CaptureRequest {
   }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
     throw new Error('Capture is available on ordinary HTTP and HTTPS pages.')
-  // Fragments and embedded credentials are not needed to retain the source.
+  // Query strings and fragments may contain private page state.
   url.hash = ''
+  url.search = ''
+  if (url.href.length > 2000) throw new Error('Source address is too long.')
   return {
-    action: 'explain',
+    action: value.action,
     requestId: value.requestId,
     input: {
       text: input.text.trim(),

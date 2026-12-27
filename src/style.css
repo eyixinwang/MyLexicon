@@ -1284,57 +1284,56 @@ p {
   overflow-wrap: anywhere;
 }
 .translation-alternatives {
-  width: 100%;
-  table-layout: fixed;
-  border-collapse: collapse;
   margin: 20px 0;
   font-size: 0.85rem;
   line-height: 1.55;
-}
-.translation-alternatives caption {
-  text-align: left;
-  font-weight: 700;
-  color: #486253;
-  margin-bottom: 10px;
-}
-.translation-alternatives th,
-.translation-alternatives td {
-  text-align: left;
-  vertical-align: top;
-  padding: 12px;
-  border-bottom: 1px solid #e4e9df;
   overflow-wrap: anywhere;
 }
-.translation-alternatives th {
-  font-size: 0.75rem;
-  color: #4d6254;
-  background: #f1f5ed;
+.translation-alternatives h4 {
+  color: #486253;
+  margin: 0 0 8px;
 }
-.translation-alternatives th:first-child {
-  width: 44%;
+.translation-alternatives ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
-.translation-alternatives td:first-child {
-  font-weight: 600;
+.translation-alternatives li {
+  border-top: 1px solid #e4e9df;
+  padding: 10px 0 14px;
+}
+.alternative-heading,
+.alternative-heading > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: #486253;
+  font-size: 0.76rem;
+}
+.alternative-heading {
+  justify-content: space-between;
+  margin-bottom: 3px;
+}
+.alternative-heading b {
+  background: #e5efe2;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: #2a5947;
+}
+.alternative-english {
+  font-size: 1rem;
 }
 .translation-alternatives p {
-  margin: 5px 0 0;
+  margin: 4px 0 0;
 }
-.alternative-medium {
-  font-size: 0.68rem;
-  color: #587365;
-  background: #f1f5ed;
-  border-radius: 4px;
-  padding: 2px 6px;
+.alternative-example {
+  color: #496454;
+  font-style: italic;
 }
-.translation-alternatives .alternative-nuance {
+.alternative-nuance {
   color: #866341;
-  font-size: 0.78rem;
-}
-@media (max-width: 700px) {
-  .translation-alternatives th,
-  .translation-alternatives td {
-    padding: 10px 7px;
-  }
+  font-size: 0.8rem;
 }
 .entry-examples {
   border-top: 1px solid #eceee7;
@@ -1603,6 +1602,23 @@ p {
 .review-toggle span {
   font-size: 1rem;
 }
+.revisit-enrich {
+  margin: 18px 0;
+}
+.revisit-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.revisit-card .entry-top {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 480px) {
+  .revisit-tabs button {
+    gap: 6px;
+    padding: 10px;
+  }
+}
 .revisit-list {
   display: grid;
   gap: 20px;
@@ -1755,7 +1771,9 @@ p {
 .glance-example strong {
   display: block;
   margin: 4px 0 3px;
-  font: 1.75rem/1.1 Georgia, serif;
+  font:
+    1.75rem/1.1 Georgia,
+    serif;
 }
 .glance-example small {
   display: block;

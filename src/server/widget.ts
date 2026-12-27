@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { QUERY_LIMIT } from '../ai/entry'
-import type { EntryData } from '../domain/model'
+import { needsExplanation, type EntryData } from '../domain/model'
 import { versionTextKey } from '../domain/sentenceVersions'
 import { Library, RequestError } from './database'
 
@@ -105,6 +105,7 @@ export function widgetFeed(library: Library, authorization?: string, after = '')
 
   const entries = []
   for (const { id, data } of library.widgetEntries(Buffer.from(after, 'base64url').toString())) {
+    if (needsExplanation(data)) continue
     entries.push({
       cursor: Buffer.from(id).toString('base64url'),
       text: excerpt(data.text),

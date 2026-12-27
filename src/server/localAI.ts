@@ -2,12 +2,9 @@
 import { Library, RequestError } from './database'
 import { Plan } from './plan'
 import { aiRoutes, jsonHandler, limits, read } from './service'
-import type { entrySpec } from '../ai/chatgpt/openai'
+import type { SpecLoader } from '../ai/entry'
 
-export function localAI(
-  file: string,
-  loadSpec: (reading: boolean) => Promise<ReturnType<typeof entrySpec>>,
-) {
+export function localAI(file: string, loadSpec: SpecLoader) {
   let ownerKey: string | undefined
   const library = new Library(file)
   const plan = new Plan(library, undefined, loadSpec)

@@ -1,4 +1,10 @@
 import { DEFAULT_SERVICE, serviceAddress } from './config.js'
+chrome.commands.getAll().then((commands) => {
+  document.querySelector('#shortcuts').textContent = commands
+    .filter((c) => c.description)
+    .map((c) => c.description + ' · ' + (c.shortcut || 'Unassigned'))
+    .join('  /  ')
+})
 const input = document.querySelector('#service')
 const status = document.querySelector('#status')
 input.value = (await chrome.storage.local.get('serviceUrl')).serviceUrl || DEFAULT_SERVICE

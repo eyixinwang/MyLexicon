@@ -2,14 +2,14 @@ import { createServer, request } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { entrySpec } from '../ai/chatgpt/openai'
+import { entrySpec } from '../ai/entry'
 import { localAI } from './localAI'
 
 const key = randomUUID()
 let app: ReturnType<typeof localAI>
 let server: ReturnType<typeof createServer>
 beforeEach(async () => {
-  app = localAI(':memory:', async (reading) => entrySpec(reading))
+  app = localAI(':memory:', async (query, reading) => entrySpec(query, reading))
   server = createServer(app.handle)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')

@@ -44,15 +44,30 @@ export function EntryEditor({ entry, initialText = '', initialData, onSave, onCa
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!data.text.trim()) return setError('Add the English text first.')
+    if (
+      entry?.data.collection === 'revisit' &&
+      data.practiceEnabled &&
+      (!data.meaningZh.trim() || !/[a-z]/i.test(data.text))
+    )
+      return setError('Add the English expression and Chinese meaning before starting practice.')
+    if (entry?.data.capture && data.meaningZh.trim() && !/[a-z]/i.test(data.text))
+      return setError('Add an English expression for this translation.')
     const alternatives = (data.alternatives ?? [])
       .map((alternative) => ({
         ...alternative,
         en: alternative.en.trim(),
+        domainZh: alternative.domainZh?.trim(),
+        exampleEn: alternative.exampleEn?.trim(),
         contextZh: alternative.contextZh.trim(),
         meaningNotesZh: alternative.meaningNotesZh.trim(),
       }))
       .filter(
-        (alternative) => alternative.en || alternative.contextZh || alternative.meaningNotesZh,
+        (alternative) =>
+          alternative.en ||
+          alternative.domainZh ||
+          alternative.exampleEn ||
+          alternative.contextZh ||
+          alternative.meaningNotesZh,
       )
     if (alternatives.some((alternative) => !alternative.en))
       return setError('Add English text for each alternative, or remove the empty option.')
@@ -304,6 +319,24 @@ export function EntryEditor({ entry, initialText = '', initialData, onSave, onCa
               />
             </label>
             <label className="field">
+              Domain or setting {index + 1} · 领域或场景
+              <input
+                maxLength={100}
+                value={alternative.domainZh ?? ''}
+                onChange={(e) => updateAlternative(index, { domainZh: e.target.value })}
+                placeholder="软件开发、日常交流、工作邮件…"
+              />
+            </label>
+            <label className="field">
+              English example {index + 1} · 常用搭配或例句
+              <input
+                maxLength={500}
+                value={alternative.exampleEn ?? ''}
+                onChange={(e) => updateAlternative(index, { exampleEn: e.target.value })}
+                placeholder="e.g. invoke a method"
+              />
+            </label>
+            <label className="field">
               Context & tone {index + 1} · 语境与语气
               <textarea
                 rows={2}
@@ -424,8 +457,10 @@ export function EntryEditor({ entry, initialText = '', initialData, onSave, onCa
             ...current,
             practiceEnabled: !current.practiceEnabled,
             collection:
-              current.collection === 'revisit' && !current.practiceEnabled
-                ? 'library'
+              entry?.data.collection === 'revisit'
+                ? current.practiceEnabled
+                  ? 'revisit'
+                  : 'library'
                 : current.collection,
           }))
         }

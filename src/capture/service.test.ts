@@ -10,6 +10,8 @@ import {
 import { isEntryData, parseOperations } from '../domain/validation'
 import { createCaptureService } from './service'
 import { parseCaptureRequest } from './protocol'
+import { readingEntry } from '../ai/entry'
+import { resolveQuery } from '../ai/lookup'
 
 const input = {
   text: 'take issue with',
@@ -27,7 +29,7 @@ const answer: EntryData = {
 function fixture() {
   let locked = false
   const ops: EntryOperation[] = []
-  const generate = vi.fn(async () => answer)
+  const generate = vi.fn<Parameters<typeof createCaptureService>[0]['generate']>(async () => answer)
   const persist = vi.fn(async (op: EntryOperation) => {
     if (!ops.some((item) => item.id === op.id)) ops.push(op)
   })
@@ -36,7 +38,10 @@ function fixture() {
     state: () => ({ ready: true, locked, deviceId: 'test-device' }),
     operations: async () => [...ops],
     generate,
-    persist,
+    commit: async (plan) => {
+      const op = plan([...ops])
+      if (op) await persist(op)
+    },
     changed,
   })
   async function explain(requestId: string = crypto.randomUUID(), fields = {}) {
@@ -53,6 +58,11 @@ function fixture() {
     persist,
     changed,
     explain,
+    quick: async (requestId: string, fields = {}) =>
+      (await service.handle({ action: 'quick', requestId, input: { ...input, ...fields } })) as {
+        token?: string
+        saved: { entryId: string }
+      },
     lock: () => {
       locked = true
     },
@@ -61,6 +71,102 @@ function fixture() {
 afterEach(() => vi.useRealTimers())
 
 describe('browser capture lifecycle', () => {
+  it('saves without AI, deduplicates retries, counts encounters and undoes the latest change only', async () => {
+    const f = fixture()
+    const a = await f.quick('first')
+    await f.quick('first')
+    const b = await f.quick('second')
+    expect(a.saved).toEqual(b.saved)
+    expect(f.generate).not.toHaveBeenCalled()
+    expect(f.ops).toHaveLength(2)
+    expect(deriveLibrary(f.ops).entries[0].data).toMatchObject({
+      encounters: 2,
+      meaningZh: '',
+      practiceEnabled: false,
+    })
+    await expect(f.service.handle({ action: 'undo', token: a.token })).rejects.toThrow('changed')
+    await f.service.handle({ action: 'undo', token: b.token })
+    await f.service.handle({ action: 'undo', token: b.token })
+    expect(deriveLibrary(f.ops).entries[0].data.encounters).toBe(1)
+    const other = await f.quick('other', { url: 'https://other.test/path?secret=1' })
+    expect(deriveLibrary(f.ops).entries).toHaveLength(2)
+    await f.service.handle({ action: 'undo', token: other.token })
+    expect(deriveLibrary(f.ops).entries).toHaveLength(1)
+  })
+  it('keeps a raw selection out of lookup results and refuses stale edits or late undo', async () => {
+    const f = fixture()
+    const a = await f.quick('raw')
+    const lookup = await resolveQuery(input.text, f.ops, async () => answer)
+    expect(lookup.source).toBe('generated')
+    const draft = await f.explain()
+    const current = deriveLibrary(f.ops).entries[0]
+    f.ops.push(
+      newEntryOperation(
+        current.id,
+        [current.revision],
+        { ...current.data, notes: 'private', tags: ['own'] },
+        'other',
+      ),
+    )
+    await expect(f.service.handle({ action: 'save', token: draft.token })).rejects.toThrow(
+      'changed',
+    )
+    await expect(f.service.handle({ action: 'undo', token: a.token })).rejects.toThrow('changed')
+    const fresh = await f.explain()
+    expect(fresh.data.notes).toBe('')
+    expect(fresh.data.tags).toEqual([])
+    await f.service.handle({ action: 'save', token: fresh.token })
+    expect(deriveLibrary(f.ops).entries).toMatchObject([
+      { id: current.id, data: { notes: 'private', tags: ['own'], meaningZh: answer.meaningZh } },
+    ])
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.now() + 31000)
+    await expect(f.service.handle({ action: 'undo', token: a.token })).rejects.toThrow('expired')
+  })
+  it('keeps a translated selection and its English answer together, even with no source URL', async () => {
+    const f = fixture()
+    const text = '对……提出异议'
+    const selection = { text, url: '' }
+    const saved = await f.quick('pasted', selection)
+    expect(readingEntry(answer, text, { context: '' }).text).toBe(answer.text)
+    expect(readingEntry(answer, 'exact wording', { context: '' }).text).toBe('exact wording')
+    const draft = await f.explain('translate', selection)
+    await f.service.handle({ action: 'save', token: draft.token })
+    const view = deriveLibrary(parseOperations({ schemaVersion: 1, operations: f.ops }))
+    expect(view.entries).toMatchObject([
+      {
+        id: saved.saved.entryId,
+        data: {
+          text: answer.text,
+          meaningZh: answer.meaningZh,
+          capture: { text, url: '', title: '', context: '' },
+        },
+      },
+    ])
+    expect((await f.explain('again', selection)).saved).toEqual(saved.saved)
+    expect(f.generate).toHaveBeenCalledOnce()
+  })
+  it('does not save a streamed preview when the final response fails', async () => {
+    const f = fixture()
+    const show = vi.fn()
+    f.generate.mockImplementationOnce(async (_input, _signal, preview) => {
+      preview?.({ text: input.text, meaningZh: '预览' })
+      throw new Error('interrupted')
+    })
+    await expect(
+      f.service.handle({ action: 'explain', input, requestId: 'test' }, show),
+    ).rejects.toThrow('interrupted')
+    expect(show).toHaveBeenCalledWith({ text: input.text, meaningZh: '预览' })
+    expect(f.ops).toEqual([])
+    f.lock()
+    expect(await f.service.handle({ action: 'ping' })).toEqual({
+      ready: true,
+      locked: true,
+      version: 2,
+      aiReady: false,
+    })
+    await expect(f.quick('locked')).rejects.toThrow('unlock')
+  })
   it('keeps explanations temporary, saves only by preview token, and preserves the actual selection and source', async () => {
     const f = fixture()
     const preview = await f.explain()
@@ -68,6 +174,7 @@ describe('browser capture lifecycle', () => {
     expect(f.generate).toHaveBeenCalledWith(
       expect.objectContaining({ context: input.context }),
       expect.any(AbortSignal),
+      undefined,
     )
     expect(preview.data.capture?.url).toBe('https://example.com/article')
     expect(preview.data.text).toBe(input.text)

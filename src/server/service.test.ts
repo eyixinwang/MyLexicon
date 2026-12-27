@@ -498,6 +498,12 @@ it('feeds only current display fields, including ungraded Revisit and legacy Lib
     old,
     edited,
     capture,
+    newEntryOperation(
+      'raw',
+      [],
+      { ...capture.value!, text: 'private unfinished capture', meaningZh: '' },
+      'browser',
+    ),
     removed,
     newEntryOperation('c', [removed.id], null, 'phone'),
     conflict,

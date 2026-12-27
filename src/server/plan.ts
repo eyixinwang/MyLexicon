@@ -2,12 +2,11 @@ import { existsSync } from 'node:fs'
 import { PlanStore } from './planStore'
 import { randomUUID } from 'node:crypto'
 import type { JWTVerifyGetKey } from 'jose'
-import { QUERY_LIMIT } from '../ai/entry'
+import { QUERY_LIMIT, type SpecLoader } from '../ai/entry'
 import type { LookupPreview } from '../ai/chatgpt/preview'
 import {
   authorization,
   exchange,
-  type entrySpec,
   generatePlanEntry,
   listPlanModels,
   PlanError,
@@ -43,7 +42,7 @@ export class Plan {
   constructor(
     private library: Library,
     private keys?: JWTVerifyGetKey,
-    private loadSpec?: (reading: boolean) => Promise<ReturnType<typeof entrySpec>>,
+    private loadSpec?: SpecLoader,
     private storage?: { file: string; key?: Buffer; origin: string; owner: string },
   ) {
     this.host = library.get('host') ?? 'urn:uuid:' + randomUUID()
@@ -278,7 +277,7 @@ export class Plan {
         signal,
         typeof context === 'string' ? { context } : undefined,
         onPreview,
-        await this.loadSpec?.(typeof context === 'string'),
+        await this.loadSpec?.(query, typeof context === 'string'),
       )
       signal.throwIfAborted()
       return result

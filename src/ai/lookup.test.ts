@@ -56,7 +56,7 @@ describe('local-first query flow', () => {
       'Would it be possible to extend the deadline?',
       '抽出时间做某事',
     ]) {
-      expect((await resolveQuery(query, [op], generate, true)).source).toBe('saved')
+      expect((await resolveQuery(query, [op], generate, 'exact')).source).toBe('saved')
     }
     expect(generate).not.toHaveBeenCalled()
   })
@@ -85,11 +85,28 @@ describe('local-first query flow', () => {
     const generate = vi.fn().mockResolvedValue(data)
     expect((await resolveQuery('around', [operation()], generate)).source).toBe('related')
     expect(generate).not.toHaveBeenCalled()
-    expect(await resolveQuery('around', [operation()], generate, true)).toEqual({
+    expect(await resolveQuery('around', [operation()], generate, 'exact')).toEqual({
       source: 'generated',
       data,
     })
     expect(generate).toHaveBeenCalledTimes(1)
+  })
+
+  it('only bypasses exact Chinese matches for an explicit comparison and respects conflicts', async () => {
+    const root = operation({ text: 'call', meaningZh: '调用' })
+    const generate = vi.fn().mockResolvedValue({ ...root.value, text: 'invoke' })
+    expect((await resolveQuery('调用', [root], generate)).source).toBe('saved')
+    expect((await resolveQuery('call', [root], generate, 'compare')).source).toBe('saved')
+    expect(generate).not.toHaveBeenCalled()
+    expect(await resolveQuery('调用', [root], generate, 'compare')).toMatchObject({
+      source: 'generated',
+      data: { text: 'invoke' },
+    })
+    const versions = ['a', 'b'].map((id) => ({ ...root, id, parents: [root.id] }))
+    await expect(resolveQuery('调用', [root, ...versions], generate, 'compare')).rejects.toThrow(
+      'conflict',
+    )
+    expect(generate).toHaveBeenCalledExactlyOnceWith('调用')
   })
 
   it('requests a new expression once and keeps errors from becoming entries', async () => {

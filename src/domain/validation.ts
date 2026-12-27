@@ -34,12 +34,16 @@ export function isEntryData(value: unknown): value is EntryData {
     typeof value.practiceEnabled === 'boolean' &&
     (value.collection === undefined ||
       ['library', 'revisit'].includes(value.collection as string)) &&
+    (value.encounters === undefined ||
+      (typeof value.encounters === 'number' &&
+        Number.isSafeInteger(value.encounters) &&
+        value.encounters > 0)) &&
     (value.capture === undefined ||
       (record(value.capture) &&
         shortString(value.capture.text, 5000) &&
         !!value.capture.text.trim() &&
         shortString(value.capture.context, 5000) &&
-        sourceUrl(value.capture.url) &&
+        (value.capture.url === '' || sourceUrl(value.capture.url)) &&
         shortString(value.capture.title, 500) &&
         shortString(value.capture.capturedAt, 40) &&
         Number.isFinite(Date.parse(value.capture.capturedAt)))) &&
@@ -66,6 +70,8 @@ export function isEntryData(value: unknown): value is EntryData {
             record(alternative) &&
             shortString(alternative.en, 5000) &&
             !!alternative.en.trim() &&
+            (alternative.domainZh === undefined || shortString(alternative.domainZh, 100)) &&
+            (alternative.exampleEn === undefined || shortString(alternative.exampleEn, 500)) &&
             shortString(alternative.contextZh, 1000) &&
             shortString(alternative.meaningNotesZh, 1000) &&
             ['spoken', 'written', 'both'].includes(alternative.medium as string),

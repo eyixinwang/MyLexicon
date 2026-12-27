@@ -1,6 +1,9 @@
+import type { LookupPreview } from '../ai/chatgpt/preview'
 import { CAPTURE_REQUEST, CAPTURE_RESPONSE } from './protocol'
 
-export function listenForCapture(handle: (request: unknown) => Promise<unknown>) {
+export function listenForCapture(
+  handle: (request: unknown, preview?: (value: LookupPreview) => void) => Promise<unknown>,
+) {
   const listener = (event: MessageEvent) => {
     if (
       event.source !== window ||
@@ -11,7 +14,10 @@ export function listenForCapture(handle: (request: unknown) => Promise<unknown>)
     )
       return
     const id = event.data.id
-    void handle(event.data.request).then(
+    const stream = event.data.stream === true
+    const show = (preview: LookupPreview) =>
+      window.postMessage({ channel: CAPTURE_RESPONSE, id, preview }, window.location.origin)
+    void handle(event.data.request, stream ? show : undefined).then(
       (result) =>
         window.postMessage(
           { channel: CAPTURE_RESPONSE, id, ok: true, result },

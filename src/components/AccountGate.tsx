@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { ApiError, localAI, localPreview, post, type Account, type PlanStatus } from '../data/api'
 import { bindSubject, forgetKeys } from '../data/storage'
 import { rememberWidgetLink, takeWidgetLink } from '../data/entryLink'
+import { listenForCapture } from '../capture/bridge'
 import { updateChatGPT } from '../ai/chatgpt/client'
 
 const preview: Account = {
@@ -20,6 +21,14 @@ export function AccountGate({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [attempt, retry] = useState(0)
+  useEffect(() => {
+    if (account) return
+    return listenForCapture(async (request) => {
+      if ((request as { action?: string })?.action === 'ping')
+        return { ready: false, locked: !loading, version: 2 }
+      throw new Error('Open MyLexicon and sign in first.')
+    })
+  }, [account, loading])
   useEffect(() => {
     if (localAI) {
       let active = true

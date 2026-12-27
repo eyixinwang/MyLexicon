@@ -1,153 +1,259 @@
 import { DEFAULT_SERVICE, serviceAddress, isServiceTab } from './config.js'
 
 let opening
+const pending = new Map()
+const panels = new Map()
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 async function configuredService() {
   const { serviceUrl = DEFAULT_SERVICE } = await chrome.storage.local.get('serviceUrl')
   return serviceAddress(serviceUrl)
 }
-async function serviceTab(active = false) {
+async function candidates(service) {
+  const url = new URL(service)
+  const tabs = await chrome.tabs.query({ url: url.protocol + '//' + url.hostname + '/*' })
+  return tabs
+    .filter((t) => isServiceTab(t.url, service))
+    .sort((a, b) => Number(b.active) - Number(a.active))
+}
+async function openService(entryId) {
   const service = await configuredService()
-  const tabs = await chrome.tabs.query({ url: `${new URL(service).origin}/*` })
-  const existing = tabs.filter((tab) => isServiceTab(tab.url, service))
-  // Prefer a visible, already unlocked service over a dormant background copy.
-  let tab = existing.find((item) => item.active) ?? existing[0]
-  if (!tab) {
-    opening ??= chrome.tabs.create({ url: service, active }).finally(() => {
-      opening = undefined
-    })
-    tab = await opening
-  }
-  if (active) {
-    await chrome.tabs.update(tab.id, { active: true })
-    await chrome.windows.update(tab.windowId, { focused: true })
-  }
-  return { tab, service }
-}
-async function requestService(request) {
-  const routeKey = request?.token
-    ? `preview:${request.token}`
-    : request?.action === 'cancel'
-      ? `request:${request.requestId}`
-      : undefined
-  const route = routeKey ? (await chrome.storage.session.get(routeKey))[routeKey] : undefined
-  if (routeKey && !route) {
-    if (request.action === 'cancel' || request.action === 'discard') return { cancelled: true }
-    throw new Error(
-      'This preview is no longer connected. Check Revisit or look up the selection again.',
-    )
-  }
-  const { tab, service } = route
-    ? { tab: await chrome.tabs.get(route.tabId), service: route.service }
-    : await serviceTab()
-  // Wait for a newly opened app without submitting or saving more than once.
-  for (let attempt = 0; attempt < 40; attempt++) {
-    const current = await chrome.tabs.get(tab.id)
-    if (!isServiceTab(current.url, service))
-      throw new Error('The service tab navigated away. Open MyLexicon and try again.')
-    if (current.status === 'complete') {
-      await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        files: ['service-bridge.js'],
-      })
-      const ping = await chrome.tabs.sendMessage(tab.id, {
-        channel: 'mylexicon-service',
-        request: { action: 'ping' },
-      })
-      if (ping?.ok && ping.result?.ready) {
-        if (request.action === 'explain')
-          await chrome.storage.session.set({
-            [`request:${request.requestId}`]: { tabId: tab.id, service },
-          })
-        const response = await chrome.tabs.sendMessage(tab.id, {
-          channel: 'mylexicon-service',
-          request,
-        })
-        if (request.action === 'explain')
-          await chrome.storage.session.remove(`request:${request.requestId}`)
-        if (!response?.ok)
-          throw new Error(
-            response?.error || 'MyLexicon did not answer. Reload its tab and try again.',
-          )
-        if (response.result?.token)
-          await chrome.storage.session.set({
-            [`preview:${response.result.token}`]: { tabId: tab.id, service },
-          })
-        if (request.action === 'discard')
-          await chrome.storage.session.remove(`preview:${request.token}`)
-        return response.result
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250))
-  }
-  throw new Error('MyLexicon is not ready. Open or reload your service tab, then try again.')
-}
-async function showSelection(tab, text = '', frameId = 0) {
-  if (!tab?.id || !/^https?:\/\//i.test(tab.url || '')) {
-    await chrome.runtime.openOptionsPage()
+  if (typeof entryId === 'string' && entryId && entryId.length <= 100) {
+    const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(entryId)))
+      .replaceAll('+', '-')
+      .replaceAll('/', '_')
+      .replaceAll('=', '')
+    await chrome.tabs.create({ url: service + '#entry=' + encoded, active: true })
     return
   }
+  const [tab] = await candidates(service)
+  if (!tab) return chrome.tabs.create({ url: service, active: true })
+  await chrome.tabs.update(tab.id, { active: true })
+  await chrome.windows.update(tab.windowId, { focused: true })
+}
+const relay = (id, request) =>
+  chrome.tabs.sendMessage(id, { channel: 'mylexicon-service', request }, { frameId: 0 })
+async function probe(tabId, service) {
+  const tab = await chrome.tabs.get(tabId)
+  if (!isServiceTab(tab.url, service)) {
+    if (tab.status === 'loading' && isServiceTab(tab.pendingUrl, service)) return
+    throw new Error('MyLexicon tab changed. Please reopen it.')
+  }
+  if (tab.status !== 'complete') return
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['service-bridge.js'] })
+  const ping = await relay(tabId, { action: 'ping' })
+  if (ping?.ok) return { ...ping.result, tabId, service }
+}
+async function choose(service, action) {
+  let tabs = await candidates(service)
+  if (!tabs.length) {
+    opening ??= chrome.tabs.create({ url: service, active: false }).finally(() => {
+      opening = undefined
+    })
+    tabs = [await opening]
+  }
+  const until = Date.now() + 10000
+  do {
+    const results = await Promise.all(
+      tabs.map((tab) => probe(tab.id, service).catch(() => undefined)),
+    )
+    const usable = results
+      .filter((t) => t?.ready && !t.locked)
+      .sort((a, b) => (b.version ?? 1) - (a.version ?? 1))
+    const best = (action === 'explain' && usable.find((t) => t.aiReady)) || usable[0]
+    if (best) return best
+    if (results.every((t) => t?.locked)) throw new Error('请先打开 MyLexicon 并登录。')
+    await pause(200)
+  } while (Date.now() < until)
+  throw new Error('无法连接。请打开 MyLexicon，更新或刷新页面后重试。')
+}
+async function requestService(request, reader) {
+  if (request.action === 'cancel') {
+    const live = pending.get(request.requestId)
+    if (live) {
+      live.cancelled = true
+      if (live.tabId) await relay(live.tabId, request)
+    }
+    return { cancelled: true }
+  }
+  const key = request.token ? 'preview:' + request.token : undefined
+  const live = { reader }
+  const explain = request.action === 'explain'
+  if (explain) pending.set(request.requestId, live)
+  try {
+    const service = (live.service = await configuredService())
+    let route
+    if (key) {
+      const saved = (await chrome.storage.session.get(key))[key]
+      if (!saved || saved.service !== service || saved.expires < Date.now()) {
+        if (request.action === 'discard') return { discarded: true }
+        throw new Error(
+          'This preview is no longer connected. Check Revisit or look up the selection again.',
+        )
+      }
+      route = await probe(saved.tabId, service)
+      if (!route?.ready || route.locked) throw new Error('请打开 MyLexicon 并登录后重试。')
+    } else route = await choose(service, request.action)
+    if (live.cancelled) throw new Error('Cancelled')
+    if (request.action === 'quick' && route.version !== 2)
+      throw new Error('请更新并刷新 MyLexicon 以使用快速收藏。')
+    if (explain && route.version !== 2 && /\p{Script=Han}/u.test(request.input?.text || ''))
+      throw new Error('请更新并刷新 MyLexicon 以使用中译英。')
+    live.tabId = route.tabId
+    const response = await relay(route.tabId, request)
+    if (!response?.ok) throw new Error(response?.error || '请刷新 MyLexicon 后重试。')
+    const result = response.result
+    if (result.token) {
+      const session = await chrome.storage.session.get(null)
+      const expired = Object.keys(session).filter(
+        (k) => k.startsWith('preview:') && session[k]?.expires < Date.now(),
+      )
+      if (expired.length) await chrome.storage.session.remove(expired)
+      const record = {
+        tabId: route.tabId,
+        service,
+        expires: Date.now() + (explain ? 1800000 : 30000),
+      }
+      await chrome.storage.session.set({ ['preview:' + result.token]: record })
+    }
+    if (request.action === 'discard') await chrome.storage.session.remove(key)
+    return result
+  } finally {
+    if (explain) pending.delete(request.requestId)
+  }
+}
+
+async function showSelection(tab, text = '', frameId = 0, quick = false) {
+  if (!tab?.id || !/^https?:/i.test(tab.url || '')) return showPanel(tab, text, quick)
   try {
     await chrome.scripting.executeScript({
       target: { tabId: tab.id, frameIds: [frameId] },
       files: ['capture.js'],
     })
-  } catch (error) {
-    if (frameId === 0) throw error
-    frameId = 0 // A selection in an inaccessible cross-origin frame can still be explained.
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['capture.js'] })
+  } catch {
+    if (frameId) return showSelection(tab, text, 0, quick)
+    return showPanel(tab, text, quick)
   }
-  await chrome.tabs.sendMessage(tab.id, { channel: 'mylexicon-show', text }, { frameId })
+  await chrome.tabs.sendMessage(tab.id, { channel: 'mylexicon-show', text, quick }, { frameId })
 }
 
+// Browser PDF viewers may expose selectionText through their menu but deny injection.
+// Hand the selection to the extension's own panel, or allow manual paste there.
+async function showPanel(tab, text = '', quick = false, frameId) {
+  if (!tab?.id || !chrome.sidePanel?.open) return chrome.runtime.openOptionsPage()
+  const windowId = tab.windowId
+  const url = /^https?:/i.test(tab.url || '') ? tab.url : ''
+  // Open during the menu gesture, before awaiting content script injection.
+  await chrome.sidePanel.open({ windowId })
+  let input = {
+    text,
+    context: '',
+    url: url.split(/[?#]/)[0],
+    title: tab.title?.slice(0, 500) || '',
+  }
+  if (text && url && frameId !== undefined) {
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id, frameIds: [frameId] },
+        files: ['capture.js'],
+      })
+      input =
+        (await chrome.tabs.sendMessage(
+          tab.id,
+          { channel: 'mylexicon-input', text },
+          { frameId },
+        )) || input
+    } catch {
+      /* Restricted viewers only supply the menu selection. */
+    }
+  }
+  const message = { windowId, action: 'panel-input', input, quick }
+  panels.set(windowId, message)
+  setTimeout(() => {
+    if (panels.get(windowId) === message) panels.delete(windowId)
+  }, 10000)
+  void chrome.runtime.sendMessage({ action: 'panel-ready', windowId }).catch(() => {})
+}
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.removeAll(() =>
-    chrome.contextMenus.create({
-      id: 'explain-selection',
-      title: 'Explain in Chinese · MyLexicon',
-      contexts: ['selection'],
-      documentUrlPatterns: ['http://*/*', 'https://*/*'],
-    }),
-  )
+  chrome.contextMenus.removeAll(() => {
+    for (const [id, title] of [
+      ['explain-selection', 'Explain / Translate · 中英释义'],
+      ['quick-save', 'Quick Save · 收藏到 Revisit'],
+      ['panel', 'Open in side panel · 侧栏阅读'],
+    ])
+      chrome.contextMenus.create({
+        id,
+        title,
+        contexts: id === 'panel' ? ['selection', 'page', 'action'] : ['selection'],
+      })
+  })
 })
+const failed = () => chrome.runtime.openOptionsPage()
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === 'explain-selection')
-    void showSelection(tab, info.selectionText, info.frameId ?? 0).catch(() =>
-      chrome.runtime.openOptionsPage(),
-    )
+  if (info.menuItemId === 'panel')
+    void showPanel(tab, info.selectionText, false, info.frameId ?? 0).catch(failed)
+  else
+    void showSelection(
+      tab,
+      info.selectionText,
+      info.frameId,
+      info.menuItemId === 'quick-save',
+    ).catch(failed)
 })
-chrome.action.onClicked.addListener((tab) => {
-  void showSelection(tab).catch(() => chrome.runtime.openOptionsPage())
-})
+chrome.action.onClicked.addListener((tab) => void showSelection(tab).catch(failed))
 chrome.commands.onCommand.addListener((command, tab) => {
-  if (command !== 'explain-selection') return
+  if (!['explain-selection', 'quick-save'].includes(command)) return
   void (async () => {
     tab ??= (await chrome.tabs.query({ active: true, currentWindow: true }))[0]
-    await showSelection(tab)
-  })().catch(() => chrome.runtime.openOptionsPage())
+    await showSelection(tab, '', 0, command === 'quick-save')
+  })().catch(failed)
 })
+
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return
-  if (message?.action === 'open-service') {
-    void serviceTab(true).then(
-      () => respond({ ok: true }),
-      (error) => respond({ ok: false, error: error.message }),
-    )
-    return true
-  }
-  if (
-    message?.action !== 'capture-request' ||
-    !sender.tab ||
-    !/^https?:\/\//i.test(sender.url || '')
-  )
+  const panel = sender.url === chrome.runtime.getURL('panel.html')
+  if (message.action === 'take-panel' && panel) {
+    const item = panels.get(message.windowId)
+    panels.delete(message.windowId)
+    respond(item ?? null)
     return
-  // Keep the worker alive only while an explanation or durable save is outstanding.
+  }
+  if (message.action === 'capture-preview') {
+    const live = pending.get(message.requestId)
+    if (
+      !live ||
+      live.cancelled ||
+      live.tabId !== sender.tab?.id ||
+      !isServiceTab(sender.url, live.service)
+    )
+      return
+    const data = {
+      channel: 'mylexicon-preview',
+      requestId: message.requestId,
+      preview: message.preview,
+    }
+    const { reader } = live
+    void (
+      reader.panel
+        ? chrome.runtime.sendMessage(data)
+        : chrome.tabs.sendMessage(reader.tab.id, data, { frameId: reader.frameId })
+    ).catch(() => {})
+    return
+  }
+  let work
+  if (message.action === 'open-service') work = openService(message.entryId)
+  else if (
+    message.action === 'capture-request' &&
+    (panel || (sender.tab && /^https?:\/\//i.test(sender.url || '')))
+  )
+    work = requestService(message.request, { ...sender, panel })
+  else return
   const keepAlive = setInterval(() => {
     void chrome.runtime.getPlatformInfo()
   }, 20000)
-  void requestService(message.request)
+  void work
     .then(
       (result) => respond({ ok: true, result }),
-      (error) => respond({ ok: false, error: error.message || 'Capture failed. Try again.' }),
+      (error) => respond({ ok: false, error: error.message || 'Capture failed.' }),
     )
     .finally(() => clearInterval(keepAlive))
   return true

@@ -1,7 +1,12 @@
-import { lookupInput, LEXICON_SCHEMA, parseGeneratedEntry, type ReadingContext } from './entry'
+import {
+  entrySpec,
+  readingEntry,
+  lookupInput,
+  parseGeneratedEntry,
+  type ReadingContext,
+} from './entry'
 import { providers, unsupportedKey, type AIProfile } from './providerConfig'
 import { chatGPTLookup, chatGPTModels, chatGPTSession, connectMessage } from './chatgpt/client'
-import { lookupInstructions } from './prompts'
 import type { LookupPreview } from './chatgpt/preview'
 
 export const canConnect = (profile: AIProfile) =>
@@ -92,15 +97,16 @@ export async function lookupAI(
   if (provider !== 'deepseek') throw new Error('Unsupported AI provider.')
   if (!model) throw new Error('Choose an AI model in Settings first.')
   const input = lookupInput(query, reading)
+  const spec = entrySpec(query, !!reading)
   // JSON-object mode carries the same schema as data alongside the input.
   const content = JSON.stringify({
-    responseSchema: LEXICON_SCHEMA,
+    responseSchema: spec.schema,
     input: reading ? JSON.parse(input) : input,
   })
   const payload = await deepSeekRequest(key, '/chat/completions', signal, {
     model,
     messages: [
-      { role: 'system', content: lookupInstructions(!!reading) },
+      { role: 'system', content: spec.instructions },
       { role: 'user', content },
     ],
     response_format: { type: 'json_object' },
@@ -119,5 +125,5 @@ export async function lookupAI(
     throw new Error('The provider returned invalid JSON. Nothing was saved.')
   }
   const entry = parseGeneratedEntry(fields, query, new Date().toISOString(), model, provider)
-  return reading ? { ...entry, text: query.trim(), context: reading.context.trim() } : entry
+  return readingEntry(entry, query, reading)
 }

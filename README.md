@@ -2,6 +2,12 @@
 
 A single-owner English–Chinese vocabulary app with browser capture, offline edits, revision history, conflict resolution and spaced repetition. A self-managed Linux VM serves the browser app and a private API. No GitHub Pages, Drive API, browser-to-Mac pairing or VPN is needed.
 
+## Compare English translations
+
+Enter a Chinese word, phrase or sentence on Home. For example, try **调用** or **我们需要确认一下**. Add context such as **在技术文档里** to narrow the choices. ChatGPT and DeepSeek are asked for 2–4 natural options when the meaning allows. Each choice gives a setting, Chinese usage guidance and any change in meaning. For short expressions, look for a typical pairing such as *call a function* or *invoke a method*.
+
+Use **Copy** for one English expression or save the set as one searchable entry. Home checks your library first. For a saved Chinese match, **Compare with AI** requests a fresh draft using the query. **Save as new entry** keeps the original intact.
+
 ## Sign in to ChatGPT for Oracle from your Mac
 
 Use this for the first connection, an account switch or a prompt to reconnect. If the website already shows the right account as **Connected**, you can use MyLexicon on your phone or computer without running the helper.
@@ -111,7 +117,7 @@ python3 -B deploy/test_update.py
 
 ## Glance on iPhone
 
-Glance displays English and Chinese together on a large or medium Home Screen widget. It cycles through synced Library and Revisit entries in stable ID order, including entries outside Review. In a full rotation of a mixed batch, each sentence gets two turns and each word or phrase gets one. Extra turns are spaced about half a batch apart. Batches with fewer than three entries or only sentences keep their original order to avoid immediate repeats. A download can interrupt a rotation, so the actual ratio varies. Glance skips deleted, conflicting and blank English entries. If the Chinese meaning is missing, Glance says so. Long entries may be shortened. Neither viewing nor skipping records a rating.
+Glance displays English and Chinese together on a large or medium Home Screen widget. It cycles through synced Library and Revisit entries in stable ID order, including entries outside Review. In a full rotation of a mixed batch, each sentence gets two turns and each word or phrase gets one. Extra turns are spaced about half a batch apart. Batches with fewer than three entries or only sentences keep their original order to avoid immediate repeats. A download can interrupt a rotation, so the actual ratio varies. Glance skips deleted or conflicting entries, entries with blank English text and captures still awaiting an explanation. If the Chinese meaning is missing, Glance says so. Long entries may be shortened. Neither viewing nor skipping records a rating.
 
 The large widget shows the domain, speaking or writing classification, and typical situations from saved register and usage guidance. MyLexicon does not measure usage frequency. For words and phrases it adds the part of speech, UK and US IPA (or a legacy pronunciation), and the shortest distinct English example with its paired translation when space allows. Sentences have more room for the translation. The medium layout stays compact.
 
@@ -191,7 +197,9 @@ Expect mode 600 on both files, owned by root and mylexicon respectively. The roo
 
 The service refreshes on demand and atomically replaces the encrypted record. A revoked or expired session requires another sign-in. **Disconnect on all devices** removes the local credential and attempts remote revocation. If revocation fails, disconnect MyLexicon in ChatGPT settings. To disable persistence, disconnect first, then remove only `/etc/systemd/system/mylexicon.service.d/chatgpt.conf` and run `sudo systemctl daemon-reload && sudo systemctl restart mylexicon`. Keep the original key. If storage cannot be opened, verify the key, domain and owner configuration before trying to reset anything. Never print the key or credential contents.
 
-Download the browser extension from your deployed site's Settings. Keep MyLexicon open in the same browser profile. Select text on a page, then use **Explain in Chinese · MyLexicon**. Only the selection and a short surrounding passage go to the chosen AI provider. Saving adds the item to Revisit. See [extension instructions](extension/README.md).
+Download MyLexicon Capture from Settings after deploying the matching app. In the same browser profile, select a word, phrase or sentence and press **Alt+L** for a Chinese explanation or English translation. Use **Alt+Shift+L** for Quick Save to Revisit without calling AI. On macOS, use Option for Alt. Version 0.1 used the second shortcut for explanations. Check your assignments after updating.
+
+In **Revisit → Captured**, choose **Explain with AI** to preview a meaning, then **Keep explanation** or dismiss it. You can also edit a capture manually. **Ready** entries can move into Library or practice. See [installation, privacy and side panel instructions](extension/README.md).
 
 ## Code map
 

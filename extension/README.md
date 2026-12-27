@@ -1,26 +1,39 @@
-# MyLexicon Capture
+# MyLexicon Capture 0.5
 
-Chrome/Edge Manifest V3 extension. It shows a Chinese explanation beside selected English text and saves only when you choose **加入 Revisit**.
+Select a word, phrase or sentence while reading. Use one of two commands to decide whether to look it up now or save it for later.
 
-## Install
+| Action | Mac | Windows / Linux |
+| --- | --- | --- |
+| Explain English in Chinese or translate Chinese to English | Option+L | Alt+L |
+| Quick Save to Revisit without AI | Option+Shift+L | Alt+Shift+L |
 
-1. Open `chrome://extensions` (or `edge://extensions`), enable **Developer mode**, then choose **Load unpacked** and select this folder. If using the ZIP download, unzip it first and select the `mylexicon-capture` folder containing `manifest.json`.
-2. Open the extension's **Options**. The installed package is restricted to your private domain. For local development, run `npm run dev` in the project and change the address to the URL Vite prints, normally `http://127.0.0.1:5173/`.
-3. Open MyLexicon in this same browser profile. Configure an AI provider in Settings, and unlock/open the local library if prompted. An already installed PWA can have different browser-profile storage; use a regular service tab in the capture browser.
-4. On an ordinary webpage, select a word, phrase, or sentence. Right-click → **Explain in Chinese · MyLexicon**, click the pinned extension icon, or press **Alt+Shift+L** (**Option+Shift+L** on macOS). Change conflicting shortcuts on your browser's Extensions keyboard-shortcuts page.
-5. Read the compact explanation, choose **加入 Revisit** if useful, then press Escape to resume reading. In MyLexicon → **Revisit**, expand **Learn this expression**, edit it, **Move to Library**, **Start practice**, or discard it.
+## Install or upgrade
 
-## Behavior and boundaries
+1. Update the MyLexicon web app and API together, then reload the MyLexicon tab. Use Chrome 116 or newer, or a compatible Chromium browser with extension side panels.
+2. Download the extension from MyLexicon Settings. Unzip it and keep the folder. Open `chrome://extensions` or `edge://extensions`, turn on **Developer mode**, choose **Load unpacked**, and select the folder containing `manifest.json`. To update an unpacked copy, replace its files and click **Reload**. Refresh open reading pages.
+3. Sign in to MyLexicon in the same browser profile. The extension can open a background tab. For DeepSeek, keep the tab with the key open. To use ChatGPT, connect it in MyLexicon and choose a model. Quick Save works without a provider.
+4. Check the assigned shortcuts in **Extension options**. Version 0.1 used Alt+Shift+L to explain. The browser may retain a previous binding or leave a conflicting command unassigned. Adjust both in `chrome://extensions/shortcuts` or the equivalent page in your browser.
 
-- A lookup and closing its preview create no entry, backup record, or review event. Previews are held in service-tab memory for up to 30 minutes; closing/reloading that tab invalidates them.
-- Saving is committed to MyLexicon's IndexedDB before success is shown. Save retries use the same operation; a matching expression in the same context is reused. An existing Library entry is never moved back to Revisit.
-- Different contexts are retained as separate captures. Revisit entries use the existing revision log, server synchronization, conflict resolution, and JSON export/import. They do not become practice material until selected.
-- The extension opens the service in a background tab when needed, leaving the reading tab active. A bound library must be unlocked in that tab. Keep it open for subsequent lookups.
-- Your selected provider receives only the selected text and the short surrounding passage, not the page URL, title, full article, or library. Context extraction is best effort, especially across frames or multiple paragraphs. AI explanations can be wrong; inspect them before practising.
-- The API key stays in the service. The extension stores its service address and temporary routing identifiers; it has no second vocabulary database and no broad permission to read every site. Reader access uses `activeTab` only after invocation. Permanent host access is limited to the configured MyLexicon host in production, or loopback during development.
-- Browser internal pages, the Chrome Web Store, inaccessible frames, and some PDF viewers do not allow script injection. Use MyLexicon's paste/manual lookup for those. Mobile browsers and Safari are outside this first extension version.
-- The hosted service must include the new capture bridge. Deploy the updated app before pointing the extension at a previous hosted release. Development use is available immediately with the local server.
+## Read and collect
 
-## Build and verification
+- The toolbar icon explains the selection. The selection’s right-click menu also offers Quick Save and **Open in side panel**. Highlighting text alone does nothing.
+- Use **展开解释** for usage, examples and alternatives when available. UK and US playback uses matching local voices on the device. A streamed preview can appear before the complete answer. Choose **加入 Revisit** to save a complete explanation, or **保存释义** to fill a previous Quick Save. Escape and clicking outside the floating card dismiss it.
+- **Quick Save** adds the selection immediately. Use **撤销** while the confirmation is visible. Undo expires after 30 seconds at most and refuses to overwrite newer changes. **先收藏** switches a lookup to Quick Save. A running lookup may already have used AI.
+- When a PDF viewer or embedded document prevents selection access, right-click the pinned extension icon, choose **Open in side panel** and paste text. Some viewers also supply selected text through the context menu. Pasted or edited text has no automatic source link. The extension does not extract PDF files or perform OCR.
 
-`npm run build` produces the app and `dist/web/mylexicon-capture.zip`. Service, protocol and extension routing tests run with `npm test`.
+## Study in Revisit
+
+Open **Captured** and choose **Explain with AI** and **Keep explanation**, or **Edit manually**. Dismissing a preview leaves the saved selection intact. **Ready** shows completed items. Use **Learn this expression**, **Move to Library**, **Start practice** or **Discard**. Unexplained captures stay out of practice, lookup answers and Glance.
+
+Repeated Quick Saves of the same selection, passage and source increment its encounter count. Different passages or source paths stay separate for comparison. A matching saved explanation can be read without AI. Existing Library items stay there. Search by expression, meaning, source title or URL.
+
+## Data and connection
+
+- Capture runs on demand using active-tab access. The hosted ZIP grants persistent host access only to the configured MyLexicon origin. The extension stores the service address and temporary routing information. API keys and login credentials stay with MyLexicon.
+- A new AI lookup sends the selection (up to 5,000 characters) and nearby text when available. The page title and URL are excluded from the provider request. Avoid submitting sensitive passages. Unsaved explanations expire after 30 minutes or when the service tab reloads or closes.
+- Saved items include the original selection, context, timestamp and, when available, the title and source URL without query or fragment. Paths can still contain personal information. MyLexicon writes to its local database before confirming and uses normal sync, backups and revision history. Undo adds a compensating revision. It does not erase history.
+- An unlocked service tab is needed to save. If you lose connectivity, keep it open for local saves and cached explanations. If a save fails, retry or check Revisit before leaving the page.
+
+## Development
+
+Run `npm run dev` and load the repository’s `extension` folder for the default local service at `http://127.0.0.1:5173/`. Use `npm run dev:ai` for the local ChatGPT bridge. The local and hosted libraries are separate. Run `npm test` for service, routing, storage and sync coverage. Set `APP_ORIGIN` to your HTTPS origin without a trailing slash for `npm run release`. The hosted extension is packaged at `dist/web/mylexicon-capture.zip`.

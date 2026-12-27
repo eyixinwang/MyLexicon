@@ -33,6 +33,8 @@ execFileSync(
     'extension/options.css',
     'extension/options.html',
     'extension/options.js',
+    'extension/panel.html',
+    'extension/panel.js',
     'extension/service-bridge.js',
     'extension/README.md',
     '-C',

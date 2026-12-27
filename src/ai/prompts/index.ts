@@ -1,6 +1,7 @@
 import tutor from './tutor.md?raw'
 import reading from './reading.md?raw'
 import translation from './translation.md?raw'
+import chinese from './chinese.md?raw'
 import fields from './fields.md?raw'
 
 export function promptText(...parts: string[]) {
@@ -13,8 +14,8 @@ export function promptText(...parts: string[]) {
     .join('\n')
 }
 
-export function lookupInstructions(isReading: boolean) {
-  return promptText(tutor, isReading ? reading : translation)
+export function lookupInstructions(isReading: boolean, isChinese: boolean) {
+  return promptText(tutor, isReading ? reading : translation, ...(isChinese ? [chinese] : []))
 }
 
 // Level-two headings are stable schema keys. Only their bodies go to the model.
