@@ -32,6 +32,7 @@ function worker() {
   const chrome = {
     runtime: {
       id: 'extension-id',
+      sendMessage: vi.fn(async () => {}),
       getURL: (path) => 'chrome-extension://extension-id/' + path,
       onMessage: event(),
       onInstalled: event(),
@@ -98,6 +99,37 @@ function worker() {
 }
 
 describe('extension routing and permissions', () => {
+  it('delivers streamed and final responses to the toolbar popup without a sender tab', async () => {
+    const f = worker()
+    const { runtime, tabs } = f.chrome
+    const input = { text: '调用', context: '', url: '', title: '' }
+    const request = { action: 'explain', requestId: 'typed', input }
+    const sender = { id: runtime.id, url: runtime.getURL('popup.html') }
+    tabs.sendMessage.mockImplementation(async (id, message) => {
+      if (message.request.action === 'ping')
+        return { ok: true, result: { ready: true, version: 2 } }
+      expect(message.request).toEqual(request)
+      runtime.onMessage.listeners[0](
+        { action: 'capture-preview', requestId: 'typed', preview: { text: 'call' } },
+        { id: runtime.id, tab: { id }, url: DEFAULT_SERVICE },
+        () => {},
+      )
+      return { ok: true, result: { token: 'typed-preview', data: { text: 'call' } } }
+    })
+    await expect(
+      f.request(request, { ...sender, url: runtime.getURL('other.html') }),
+    ).rejects.toThrow('rejected sender')
+    expect(await f.request(request, sender)).toMatchObject({
+      ok: true,
+      result: { data: { text: 'call' } },
+    })
+    expect(runtime.sendMessage).toHaveBeenCalledWith({
+      channel: 'mylexicon-preview',
+      requestId: 'typed',
+      preview: { text: 'call' },
+    })
+    expect(f.session['preview:typed-preview'].tabId).toBe(10)
+  })
   it('accepts only the intended service origin/path and local development', () => {
     expect(serviceAddress(DEFAULT_SERVICE)).toBe(DEFAULT_SERVICE)
     expect(serviceAddress('http://127.0.0.1:5174/')).toBe('http://127.0.0.1:5174/')

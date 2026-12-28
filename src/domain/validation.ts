@@ -1,5 +1,6 @@
 import { isProvider } from '../ai/providerConfig'
 import type { EntryData, Operation } from './model'
+import { wordFormKinds, wordFormLabels, wordFormLimit } from './wordForms'
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -50,6 +51,18 @@ export function isEntryData(value: unknown): value is EntryData {
     ['partOfSpeech', 'pronunciation', 'pronunciationUk', 'pronunciationUs', 'domain'].every(
       (key) => value[key] === undefined || shortString(value[key], 500),
     ) &&
+    (value.wordForms === undefined ||
+      (Array.isArray(value.wordForms) &&
+        value.wordForms.length <= wordFormKinds.length &&
+        value.wordForms.every(
+          (form) =>
+            record(form) &&
+            typeof form.kind === 'string' &&
+            Object.hasOwn(wordFormLabels, form.kind) &&
+            shortString(form.value, wordFormLimit) &&
+            /[a-z]/i.test(form.value),
+        ) &&
+        new Set(value.wordForms.map((form) => form.kind)).size === value.wordForms.length)) &&
     ['spokenVersion', 'writtenVersion', 'sharedVersion'].every(
       (key) => value[key] === undefined || shortString(value[key], 5000),
     ) &&

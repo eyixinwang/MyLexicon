@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "MyLexicon Capture",
-  "version": "0.5.0",
-  "description": "Read with Chinese explanations, translate Chinese selections or collect passages in Revisit for later study.",
+  "version": "0.6.0",
+  "description": "Look up English or Chinese from the toolbar, explain selected text or collect passages in Revisit for later study.",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "scripting", "contextMenus", "storage", "sidePanel"],
   "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
@@ -11,7 +11,8 @@
     "type": "module"
   },
   "action": {
-    "default_title": "MyLexicon · Explain or translate selection"
+    "default_title": "MyLexicon · Look up English or Chinese",
+    "default_popup": "popup.html"
   },
   "options_page": "options.html",
   "icons": {

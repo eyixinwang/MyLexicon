@@ -9,6 +9,7 @@ const refresh = 4 * 60 * 60 * 1000
 const maxAge = 24 * 60 * 60 * 1000
 const detailFields = [
   'partOfSpeech',
+  'wordForms',
   'pronunciationUk',
   'pronunciationUs',
   'pronunciation',
@@ -175,28 +176,47 @@ function displayedEntry(state) {
   return state.bonus ? extraSentence(state.entries, state.index) : state.entries[state.index]
 }
 
-async function playWord(cursor) {
-  // Never speak text supplied by a URL, or a different card after rotation.
-  const entry = Keychain.contains(key) && displayedEntry(loadCache(Date.now()))
-  const alert = new Alert()
-  alert.title = 'MyLexicon Glance'
-  if (entry && entry.kind === 'word' && entry.cursor === cursor) {
+const playPrefix = 'pronounce:'
+
+async function playWord(cursor, inWidget) {
+  // Only read the current card. Playback must never rotate or download a batch.
+  const state = Keychain.contains(key) && loadCache(Date.now())
+  const entry = displayedEntry(state)
+  const current = entry && entry.kind === 'word' && entry.cursor === cursor
+  let failed = false
+  if (current) {
     try {
-      await Speech.speak(entry.text.trim())
-      return
+      const speech = Speech.speak(entry.text.trim())
+      // Scriptable's void API can return before the word finishes. Give the
+      // extension a short playback window before handing the widget back to iOS.
+      if (inWidget && speech === undefined) {
+        await new Promise((resolve) => Timer.schedule(1500, false, resolve))
+      } else {
+        await speech
+      }
     } catch {
-      alert.message = 'Could not play this word. Tap the card to try the voices in MyLexicon.'
+      failed = true
     }
-  } else {
-    alert.message = 'This card is no longer current. Refresh Glance and tap the speaker again.'
   }
-  alert.addAction('OK')
-  await alert.presentAlert()
+  if (inWidget) {
+    const unavailable = { message: 'Refresh Glance in Scriptable to load your words.' }
+    Script.setWidget(render(state || unavailable, failed))
+  } else if (!current || failed) {
+    const alert = new Alert()
+    alert.title = 'MyLexicon Glance'
+    alert.message = failed
+      ? 'Could not play this word. Tap the card to try the voices in MyLexicon.'
+      : 'This card is no longer current. Refresh Glance and tap the speaker again.'
+    alert.addAction('OK')
+    await alert.presentAlert()
+  }
 }
 
-function render(state) {
+function render(state, speechFailed = false) {
   const widget = new ListWidget()
   const entry = displayedEntry(state)
+  const forms = entry && entry.kind === 'word' && entry.wordForms
+  let playInApp
   const large = config.runsInApp || config.widgetFamily === 'large'
   const color = (light, dark) => Color.dynamic(new Color(light), new Color(dark))
   const ink = color('#183E34', '#F7F2E5')
@@ -221,6 +241,19 @@ function render(state) {
     row.centerAlignContent()
     label(row, value, font, tint, lines)
     row.addSpacer(5)
+    const run = URLScheme.forRunningScript()
+    const url = run + (run.includes('?') ? '&' : '?') + 'pronounce=' + entry.cursor
+    const canPlayHere =
+      !config.runsInApp &&
+      interactive &&
+      typeof Speech !== 'undefined' &&
+      typeof Speech.speak === 'function'
+    if (canPlayHere) playInApp = url
+    const action = { id: playPrefix + entry.cursor }
+    if (canPlayHere && typeof row.setAction !== 'function') {
+      row.addButton('🔊', action)
+      return
+    }
     const speaker = row.addStack()
     speaker.setPadding(4, 7, 4, 7)
     speaker.backgroundColor = color('#EAF0E8', '#254139')
@@ -228,8 +261,8 @@ function render(state) {
     const icon = speaker.addImage(SFSymbol.named('speaker.wave.2.fill').image)
     icon.imageSize = new Size(17, 16)
     icon.tintColor = ink
-    const run = URLScheme.forRunningScript()
-    speaker.url = run + (run.includes('?') ? '&' : '?') + 'pronounce=' + entry.cursor
+    if (canPlayHere) speaker.setAction('Pronounce word', action)
+    else speaker.url = url
   }
   function largeCard(entry) {
     const sentence = entry.kind === 'sentence'
@@ -241,13 +274,13 @@ function render(state) {
     ]
     const classification = [medium, entry.domain].filter(Boolean).join('  ·  ')
     const guidance = [...new Set([entry.register, entry.usage].filter(Boolean))].join('  ·  ')
-    const dense = !!(example || ipa || guidance)
+    const dense = !!(forms || example || ipa || guidance)
     // Save vertical space when a pronunciation or translation needs a second line.
     const wrapIpa = ipa && ipa.length > (entry.kind === 'word' ? 35 : 42)
     const wraps = entry.text.length > 18 || entry.meaningZh.length > 15 || wrapIpa
-    const compact = example && wraps
-    const size = entry.text.length > 65 ? 20 : wraps ? 23 : dense ? 28 : 32
-    const lines = example ? 2 : dense ? 3 : 4
+    const compact = (example && wraps) || (forms && (wraps || forms.length > 32))
+    const size = entry.text.length > 65 ? 20 : wraps || forms ? 23 : dense ? 28 : 32
+    const lines = example || forms ? 2 : dense ? 3 : 4
 
     label(
       widget,
@@ -269,7 +302,11 @@ function render(state) {
       ink,
       lines,
     )
-    if (classification || guidance) widget.addSpacer(8)
+    if (forms) {
+      widget.addSpacer(5)
+      label(widget, forms, Font.semiboldSystemFont(13), ink, 3)
+    }
+    if (classification || guidance) widget.addSpacer(forms ? 5 : 8)
     if (classification) label(widget, classification, Font.semiboldSystemFont(13), accent)
     if (guidance) {
       if (classification) widget.addSpacer(3)
@@ -282,7 +319,7 @@ function render(state) {
       box.backgroundColor = color('#EAF0E8', '#254139')
       box.cornerRadius = 10
       box.setPadding(7, 10, 7, 10)
-      label(box, example.en, Font.systemFont(15), ink, 2)
+      label(box, example.en, Font.systemFont(15), ink, forms && compact ? 1 : 2)
       // Keep the English example readable when the headword or translation wraps.
       if (example.zh && !compact) {
         box.addSpacer(2)
@@ -297,14 +334,22 @@ function render(state) {
   label(title, 'MyLexicon', Font.semiboldSystemFont(large ? 16 : 13), ink)
   title.addSpacer()
   const interactive =
-    typeof title.addButton === 'function' && (large || config.widgetFamily === 'medium')
+    typeof title.addButton === 'function' &&
+    (large || config.widgetFamily === 'medium') &&
+    parseInt(Device.systemVersion(), 10) >= 17
   if (interactive && state.entries) title.addButton(entry ? '↻ Next' : 'Refresh', { id: 'next' })
   widget.addSpacer()
   if (entry) {
     const collection = entry.collection === 'revisit' ? 'Revisit' : 'Library'
     const kind = entry.kind.toUpperCase()
     if (large) largeCard(entry)
-    else {
+    else if (forms && config.widgetFamily === 'medium') {
+      wordLine(entry.text, new Font('Georgia', 20), ink, 1, true)
+      widget.addSpacer(3)
+      label(widget, entry.meaningZh || '尚未添加中文释义', Font.systemFont(14), muted)
+      widget.addSpacer(4)
+      label(widget, forms, Font.semiboldSystemFont(12), ink, 2)
+    } else {
       wordLine(entry.text, new Font('Georgia', entry.text.length > 30 ? 18 : 22), ink, 2, true)
       widget.addSpacer(4)
       label(widget, entry.meaningZh || '尚未添加中文释义', Font.systemFont(15), muted, 2)
@@ -318,6 +363,18 @@ function render(state) {
       muted,
     )
     footer.addSpacer()
+    // Speech may fail silently in a widget. Keep the app link independently tappable.
+    if (playInApp) {
+      const fallback = footer.addStack()
+      fallback.url = playInApp
+      label(
+        fallback,
+        speechFailed ? 'Try in app ↗' : 'Play in app ↗',
+        Font.semiboldSystemFont(large ? 13 : 11),
+        speechFailed ? accent : ink,
+      )
+      footer.addSpacer()
+    }
     label(footer, 'Open entry ↗', Font.semiboldSystemFont(large ? 13 : 11), ink)
   } else {
     label(
@@ -332,11 +389,22 @@ function render(state) {
   return widget
 }
 
-if (config.runsInApp && args.queryParameters && args.queryParameters.pronounce !== undefined) {
-  await playWord(args.queryParameters.pronounce)
+const actionId = args.widgetAction && args.widgetAction.id
+if (!config.runsInApp && typeof actionId === 'string' && actionId.startsWith(playPrefix)) {
+  await playWord(actionId.slice(playPrefix.length), true)
+} else if (
+  config.runsInApp &&
+  args.queryParameters &&
+  args.queryParameters.pronounce !== undefined
+) {
+  await playWord(args.queryParameters.pronounce, false)
 } else {
-  const next = args.widgetAction && args.widgetAction.id === 'next'
-  const state = next ? await rotate('next') : config.runsInApp ? await setup() : await rotate('auto')
+  const next = actionId === 'next'
+  const state = next
+    ? await rotate('next')
+    : config.runsInApp
+      ? await setup()
+      : await rotate('auto')
   if (state) {
     if (state.entries) files.writeString(path, JSON.stringify(state))
     const widget = render(state)

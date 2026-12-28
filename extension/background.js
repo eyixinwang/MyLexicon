@@ -199,7 +199,6 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
       info.menuItemId === 'quick-save',
     ).catch(failed)
 })
-chrome.action.onClicked.addListener((tab) => void showSelection(tab).catch(failed))
 chrome.commands.onCommand.addListener((command, tab) => {
   if (!['explain-selection', 'quick-save'].includes(command)) return
   void (async () => {
@@ -211,6 +210,7 @@ chrome.commands.onCommand.addListener((command, tab) => {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return
   const panel = sender.url === chrome.runtime.getURL('panel.html')
+  const extensionReader = panel || sender.url === chrome.runtime.getURL('popup.html')
   if (message.action === 'take-panel' && panel) {
     const item = panels.get(message.windowId)
     panels.delete(message.windowId)
@@ -233,7 +233,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     }
     const { reader } = live
     void (
-      reader.panel
+      reader.extensionReader
         ? chrome.runtime.sendMessage(data)
         : chrome.tabs.sendMessage(reader.tab.id, data, { frameId: reader.frameId })
     ).catch(() => {})
@@ -243,9 +243,9 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message.action === 'open-service') work = openService(message.entryId)
   else if (
     message.action === 'capture-request' &&
-    (panel || (sender.tab && /^https?:\/\//i.test(sender.url || '')))
+    (extensionReader || (sender.tab && /^https?:\/\//i.test(sender.url || '')))
   )
-    work = requestService(message.request, { ...sender, panel })
+    work = requestService(message.request, { ...sender, extensionReader })
   else return
   const keepAlive = setInterval(() => {
     void chrome.runtime.getPlatformInfo()

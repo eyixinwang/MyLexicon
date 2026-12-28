@@ -75,7 +75,7 @@ describe('local-first query flow', () => {
     })
     for (const query of ['同事交流', '暗示又遇到']) {
       const result = await resolveQuery(query, [op], generate)
-      expect(result).toMatchObject({ source: 'related', entries: [{ id: 'entry' }] })
+      expect(result).toMatchObject({ source: 'related', exact: [], related: [{ id: 'entry' }] })
     }
     expect(generate).not.toHaveBeenCalled()
   })
@@ -85,29 +85,55 @@ describe('local-first query flow', () => {
     const generate = vi.fn().mockResolvedValue(data)
     expect((await resolveQuery('around', [operation()], generate)).source).toBe('related')
     expect(generate).not.toHaveBeenCalled()
-    expect(await resolveQuery('around', [operation()], generate, 'exact')).toEqual({
+    expect(await resolveQuery('around', [operation()], generate, 'compare')).toEqual({
       source: 'generated',
       data,
     })
     expect(generate).toHaveBeenCalledTimes(1)
   })
 
-  it('only bypasses exact Chinese matches for an explicit comparison and respects conflicts', async () => {
-    const root = operation({ text: 'call', meaningZh: '调用' })
-    const generate = vi.fn().mockResolvedValue({ ...root.value, text: 'invoke' })
-    expect((await resolveQuery('调用', [root], generate)).source).toBe('saved')
-    expect((await resolveQuery('call', [root], generate, 'compare')).source).toBe('saved')
-    expect(generate).not.toHaveBeenCalled()
-    expect(await resolveQuery('调用', [root], generate, 'compare')).toMatchObject({
-      source: 'generated',
-      data: { text: 'invoke' },
+  it('returns multiple exact and related records together, once each, without asking AI', async () => {
+    const records = [
+      { text: 'call', meaningZh: '调用' },
+      { text: 'call', meaningZh: '打电话', usage: 'call someone' },
+      { text: 'call off', meaningZh: '取消' },
+      {
+        text: 'phone',
+        meaningZh: '电话',
+        examples: [{ en: 'Please call me.', zh: '请给我打电话。' }],
+      },
+    ].map((fields, index) => ({ ...operation(fields), id: 'op' + index, entryId: 'entry' + index }))
+    const generate = vi.fn()
+    expect(await resolveQuery('  CALL! ', records, generate)).toMatchObject({
+      source: 'saved',
+      exact: [{ id: 'entry0' }, { id: 'entry1' }],
+      related: [{ id: 'entry2' }, { id: 'entry3' }],
     })
-    const versions = ['a', 'b'].map((id) => ({ ...root, id, parents: [root.id] }))
-    await expect(resolveQuery('调用', [root, ...versions], generate, 'compare')).rejects.toThrow(
-      'conflict',
-    )
-    expect(generate).toHaveBeenCalledExactlyOnceWith('调用')
+    expect(await resolveQuery('call', records, generate, 'exact')).toMatchObject({
+      source: 'saved',
+      related: [],
+    })
+    expect(generate).not.toHaveBeenCalled()
   })
+
+  it.each(['调用', 'call'])(
+    'asks AI for an exact match only on request and respects conflicts for %s',
+    async (query) => {
+      const root = operation({ text: 'call', meaningZh: '调用' })
+      const generate = vi.fn().mockResolvedValue({ ...root.value, text: 'invoke' })
+      expect((await resolveQuery(query, [root], generate)).source).toBe('saved')
+      expect(generate).not.toHaveBeenCalled()
+      expect(await resolveQuery(query, [root], generate, 'compare')).toMatchObject({
+        source: 'generated',
+        data: { text: 'invoke' },
+      })
+      const versions = ['a', 'b'].map((id) => ({ ...root, id, parents: [root.id] }))
+      await expect(resolveQuery(query, [root, ...versions], generate, 'compare')).rejects.toThrow(
+        'conflict',
+      )
+      expect(generate).toHaveBeenCalledExactlyOnceWith(query)
+    },
+  )
 
   it('requests a new expression once and keeps errors from becoming entries', async () => {
     const generate = vi.fn().mockRejectedValue(new Error('quota reached'))

@@ -1,3 +1,5 @@
+import type { WordForm } from './wordForms'
+
 export type EntryKind = 'word' | 'phrase' | 'sentence'
 export type RatingValue = 1 | 2 | 3 | 4
 export type UsageMedium = 'spoken' | 'written' | 'both'
@@ -39,6 +41,7 @@ export interface EntryData {
   practiceEnabled: boolean
   // Optional so existing version-1 backups remain valid.
   partOfSpeech?: string
+  wordForms?: WordForm[]
   pronunciation?: string
   pronunciationUk?: string
   pronunciationUs?: string
@@ -124,6 +127,7 @@ export const emptyEntry = (): EntryData => ({
   notes: '',
   practiceEnabled: false,
   partOfSpeech: '',
+  wordForms: [],
   pronunciation: '',
   pronunciationUk: '',
   pronunciationUs: '',

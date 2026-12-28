@@ -5,6 +5,7 @@ import { AISettings } from './components/AISettings'
 import { WidgetSettings } from './components/WidgetSettings'
 import { TranslationAlternatives } from './components/TranslationAlternatives'
 import { EntryPronunciation } from './components/EntryPronunciation'
+import { WordForms } from './components/WordForms'
 import { EntryVersions } from './components/EntryVersions'
 import { LibraryUsageFilter } from './components/LibraryUsageFilter'
 import {
@@ -28,6 +29,7 @@ import {
   type EntryCategory,
 } from './domain/model'
 import { filterLibraryEntries, type UsageFilter } from './domain/search'
+import { addMissingWordForms } from './domain/wordForms'
 import { entryVersions, normalizeSentenceVersions, versionTextKey } from './domain/sentenceVersions'
 import { resolveQuery } from './ai/lookup'
 import { isChineseSelection } from './ai/entry'
@@ -137,6 +139,7 @@ export function EntryCard({
         </p>
       )}
       {entry.data.definitionEn && <p className="definition">{entry.data.definitionEn}</p>}
+      <WordForms data={data} />
       <TranslationAlternatives alternatives={data.alternatives} canonical={data.text} />
       <EntryVersions
         data={data}
@@ -513,20 +516,36 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
     return { id, revision: op.id, updatedAt: op.at, data: normalized }
   }
 
-  async function saveGeneratedEntry(value: EntryData, asNew: boolean): Promise<EntryView> {
+  async function saveGeneratedEntry(
+    value: EntryData,
+    asNew: boolean,
+    formsTarget?: EntryView,
+  ): Promise<EntryView> {
     // Check for new operations after the network request before saving.
     const current = await getLookupLibrary()
+    if (formsTarget) {
+      const original = current.entries.find((item) => item.id === formsTarget.id)
+      const updated = original && addMissingWordForms(original.data, value)
+      if (!original || original.revision !== formsTarget.revision || !updated)
+        throw new Error('This word changed. Look it up again before adding forms.')
+      return saveEntry(updated, original)
+    }
     const byQuery = await resolveQuery(
       value.source?.query ?? value.text,
       current,
       async () => value,
       asNew ? 'compare' : 'exact',
     )
-    if (byQuery.source === 'saved') return byQuery.entries[0]
-    const byText = await resolveQuery(value.text, current, async () => value, 'exact')
+    if (byQuery.source === 'saved') return byQuery.exact[0]
+    const byText = await resolveQuery(
+      value.text,
+      current,
+      async () => value,
+      asNew ? 'compare' : 'exact',
+    )
     // Different Chinese senses can share an English headword, e.g. 打电话 and 调用.
     if (byText.source === 'saved' && !isChineseSelection(value.source?.query ?? ''))
-      return byText.entries[0]
+      return byText.exact[0]
     return saveEntry(value)
   }
 
@@ -860,16 +879,21 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                   onManual={(text) => setEditor({ initialText: text })}
                   onSettings={() => setPage('settings')}
                   renderDraft={(data) => <EntryCard entry={{ data }} draft />}
-                  renderEntry={(result) => {
+                  renderEntry={(result, compact) => {
                     const entry = library.entries.find((item) => item.id === result.id)
-                    return entry ? (
+                    if (!entry)
+                      return <p className="helper">This entry is no longer in the library.</p>
+                    const renderCard = () => (
                       <EntryCard
                         entry={entry}
                         onEdit={() => setEditor({ entry })}
                         onDelete={() => void removeEntry(entry)}
                       />
+                    )
+                    return compact ? (
+                      <LibraryCompactEntry entry={entry} mode="list" renderFullEntry={renderCard} />
                     ) : (
-                      <p className="helper">This entry is no longer in the library.</p>
+                      renderCard()
                     )
                   }}
                 />
@@ -1084,6 +1108,7 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                         {currentReview.data.kind === 'word' && (
                           <EntryPronunciation data={currentReview.data} />
                         )}
+                        <WordForms data={currentReview.data} />
                         {currentReview.data.context && <p>“{currentReview.data.context}”</p>}
                         {currentReview.data.notes && <p>{currentReview.data.notes}</p>}
                       </div>
@@ -1134,8 +1159,9 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                   <span className="eyebrow">KEEP YOUR READING FLOW</span>
                   <h2>Browser capture</h2>
                   <p>
-                    Select English or Chinese text in Chrome or Edge. Press Alt + L to explain it,
-                    or Alt + Shift + L to save to Revisit without AI. On Mac, use Option for Alt.
+                    Click the extension icon in Chrome or Edge, type English or Chinese and press
+                    Enter to look it up. For selected text, press Alt + L to explain it or Alt +
+                    Shift + L to save to Revisit without AI. On Mac, use Option for Alt.
                   </p>
                   <a
                     className="button secondary"
@@ -1155,8 +1181,9 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                   </code>
                   <p className="helper">
                     Use your selected AI provider. The service must be open and unlocked in the same
-                    browser profile. Capture can open a background service tab. New explanations
-                    send only your selection and a short surrounding passage to that provider.
+                    browser profile. Capture can open a background service tab. Typed queries go
+                    to your provider without page context. Selected text may include a short
+                    surrounding passage.
                   </p>
                 </section>
                 <section className="settings-card">

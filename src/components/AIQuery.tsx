@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useRef,
   useState,
@@ -15,10 +16,11 @@ import {
 } from '../ai/chatgpt/client'
 import type { LookupPreview } from '../ai/chatgpt/preview'
 import { providers, sourceLabel, type AIProfile } from '../ai/providerConfig'
-import { isChineseSelection, QUERY_LIMIT } from '../ai/entry'
+import { QUERY_LIMIT } from '../ai/entry'
 import { resolveQuery, type LookupMode } from '../ai/lookup'
 import { startWidgetLookup } from '../data/widgetLookup'
 import { type EntryData, type EntryView, type LibraryView } from '../domain/model'
+import { addMissingWordForms } from '../domain/wordForms'
 import { EntryEditor } from './EntryEditor'
 
 interface Props {
@@ -28,11 +30,44 @@ interface Props {
   widgetQuery: string
   profile: AIProfile
   enabled: boolean
-  onSave: (data: EntryData, asNew: boolean) => Promise<EntryView>
+  onSave: (data: EntryData, asNew: boolean, formsTarget?: EntryView) => Promise<EntryView>
   onManual: (text: string) => void
   onSettings: () => void
-  renderEntry: (entry: EntryView) => ReactNode
+  renderEntry: (entry: EntryView, compact: boolean) => ReactNode
   renderDraft: (data: EntryData) => ReactNode
+}
+
+const pageSize = 5
+
+function MatchGroup({
+  label,
+  entries,
+  renderEntry,
+}: {
+  label: string
+  entries: EntryView[]
+  renderEntry: Props['renderEntry']
+}) {
+  const [limit, setLimit] = useState(pageSize)
+  if (!entries.length) return null
+  const multiple = entries.length > 1
+  return (
+    <section className="lookup-matches">
+      <h3>
+        {label} <span>({entries.length})</span>
+      </h3>
+      <div className={multiple ? 'library-entry-list' : undefined}>
+        {entries.slice(0, limit).map((entry) => (
+          <Fragment key={entry.id}>{renderEntry(entry, multiple)}</Fragment>
+        ))}
+      </div>
+      {entries.length > limit && (
+        <button className="text-button" onClick={() => setLimit(limit + pageSize)}>
+          Show {Math.min(pageSize, entries.length - limit)} more
+        </button>
+      )}
+    </section>
+  )
 }
 
 export function AIQuery({
@@ -56,8 +91,9 @@ export function AIQuery({
   const [error, setError] = useState('')
   const [result, setResult] = useState<{
     query: string
-    source: 'saved' | 'related' | 'generated'
-    entries: EntryView[]
+    exact: EntryView[]
+    related: EntryView[]
+    saved?: EntryView
   }>()
   const [draft, setDraft] = useState<EntryData>()
   const [comparison, setComparison] = useState(false)
@@ -119,7 +155,7 @@ export function AIQuery({
       )
       if (abort.signal.aborted) throw new Error('Query cancelled. Nothing was saved.')
       if (resolved.source !== 'generated') {
-        setResult({ query: text, source: resolved.source, entries: resolved.entries })
+        setResult({ query: text, exact: resolved.exact, related: resolved.related })
         return
       }
       // A generated answer stays transient until the user chooses to save it.
@@ -143,7 +179,7 @@ export function AIQuery({
     }
   }
 
-  async function saveDraft(data: EntryData) {
+  async function saveDraft(data: EntryData, formsTarget?: EntryView) {
     if (busyRef.current || !enabled) return
     busyRef.current = true
     setBusy(true)
@@ -151,13 +187,20 @@ export function AIQuery({
     setError('')
     setDraft(data)
     try {
-      const entry = await onSave(data, comparison)
+      const entry = await onSave(data, comparison, formsTarget)
       setDraft(undefined)
       setEditing(false)
-      setResult({
-        query: data.source?.query ?? query.trim(),
-        source: 'generated',
-        entries: [entry],
+      setResult((previous) => {
+        // A previous AI answer also matches the original query when asking again.
+        const exact = previous?.saved
+          ? [previous.saved, ...previous.exact]
+          : (previous?.exact ?? [])
+        return {
+          query: data.source?.query ?? query.trim(),
+          saved: entry,
+          exact: exact.filter((item) => item.id !== entry.id),
+          related: (previous?.related ?? []).filter((item) => item.id !== entry.id),
+        }
       })
     } catch (reason) {
       setError(
@@ -179,6 +222,10 @@ export function AIQuery({
   }
 
   const compact = !showForm && (busy || !!draft || !!result)
+  const formTargets =
+    draft?.wordForms?.length && result
+      ? result.exact.filter((entry) => addMissingWordForms(entry.data, draft))
+      : []
   return (
     <section className="capture-panel">
       {compact ? (
@@ -294,9 +341,11 @@ export function AIQuery({
             <p className="helper query-submitted">For “{draft.source?.query ?? query.trim()}”</p>
           )}
           <p className="draft-prompt">
-            {comparison
-              ? 'Saving creates a separate entry. Your original stays unchanged.'
-              : 'Would you like to save this response or make changes first?'}
+            {formTargets.length
+              ? 'Save the whole response separately, or add just the forms to a matching saved word.'
+              : comparison
+                ? 'Saving creates a separate entry. Your saved matches stay unchanged.'
+                : 'Would you like to save this response or make changes first?'}
           </p>
           {editing ? (
             <div className="draft-editor">
@@ -314,6 +363,16 @@ export function AIQuery({
           ) : (
             <>
               {renderDraft(draft)}
+              {formTargets.map((entry) => (
+                <button
+                  key={entry.id}
+                  className="text-button add-word-forms"
+                  disabled={busy || !enabled}
+                  onClick={() => void saveDraft(draft, entry).catch(() => undefined)}
+                >
+                  Add forms to saved word “{entry.data.text}” · {entry.data.meaningZh}
+                </button>
+              ))}
               <div className="button-row draft-actions">
                 <button
                   className="button primary"
@@ -350,43 +409,24 @@ export function AIQuery({
       )}
       {result && (
         <div className="query-results">
-          <div className="query-result-heading" role="status">
-            <strong>
-              {result.source === 'saved' && draft
-                ? 'Your saved translation'
-                : result.source === 'saved'
-                  ? 'Already in your lexicon'
-                  : result.source === 'related'
-                    ? 'Related entries in your lexicon'
-                    : 'Saved to your lexicon'}
-            </strong>
-            <span className="muted small">
-              {result.source === 'generated' ? 'AI generated' : !comparison && 'No AI request used'}
-            </span>
-          </div>
-          {!compact && <p className="helper query-submitted">For “{result.query}”</p>}
-          {result.source === 'saved' && isChineseSelection(result.query) && !draft && (
-            <button
-              className="text-button"
-              disabled={busy || !enabled}
-              onClick={() => void run(result.query, 'compare')}
-            >
-              Compare with AI →
-            </button>
-          )}
-          {result.source === 'related' && (
-            <p className="helper">
-              If these don’t answer your query,{' '}
-              <button className="text-button" onClick={() => void run(result.query, 'exact')}>
-                ask AI for this expression →
+          <div className="query-result-heading">
+            <div role="status">
+              <strong>{result.saved ? 'Saved to your lexicon' : 'In your lexicon'}</strong>
+              {!compact && <p className="helper query-submitted">For “{result.query}”</p>}
+            </div>
+            {!draft && (
+              <button
+                className="button secondary"
+                disabled={busy || !enabled}
+                onClick={() => void run(result.query, 'compare')}
+              >
+                <span aria-hidden="true">✦</span> Ask AI
               </button>
-            </p>
-          )}
-          <div className="entry-grid">
-            {result.entries.map((entry) => (
-              <div key={entry.id}>{renderEntry(entry)}</div>
-            ))}
+            )}
           </div>
+          {result.saved && renderEntry(result.saved, false)}
+          <MatchGroup label="Exact matches" entries={result.exact} renderEntry={renderEntry} />
+          <MatchGroup label="Related matches" entries={result.related} renderEntry={renderEntry} />
         </div>
       )}
     </section>

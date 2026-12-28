@@ -3,6 +3,7 @@ import { emptyEntry, type EntryData, type TranslationAlternative } from '../doma
 import { isEntryData } from '../domain/validation'
 import { normalizeSentenceVersions, versionTextKey } from '../domain/sentenceVersions'
 import { fieldDescription, lookupInstructions } from './prompts'
+import { wordFormKinds, wordFormsFor } from '../domain/wordForms'
 
 export const QUERY_LIMIT = 5000
 
@@ -13,6 +14,20 @@ const properties = {
   meaningZh: stringField('meaningZh'),
   definitionEn: stringField('definitionEn'),
   partOfSpeech: stringField('partOfSpeech'),
+  wordForms: {
+    type: 'array',
+    description: fieldDescription('wordForms'),
+    maxItems: wordFormKinds.length,
+    items: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: wordFormKinds },
+        value: stringField('wordForms.value'),
+      },
+      required: ['kind', 'value'],
+      additionalProperties: false,
+    },
+  },
   pronunciation: stringField('pronunciation'),
   pronunciationUk: stringField('pronunciationUk'),
   pronunciationUs: stringField('pronunciationUs'),
@@ -165,6 +180,10 @@ export function parseGeneratedEntry(
     candidate.tags.length > 8
   )
     throw new Error(`${providers[provider].label} returned an invalid entry. Nothing was saved.`)
-  const entry = normalizeSentenceVersions({ ...candidate, text: candidate.text.trim() })
+  const entry = normalizeSentenceVersions({
+    ...candidate,
+    text: candidate.text.trim(),
+    wordForms: wordFormsFor(candidate),
+  })
   return isChineseSelection(query) ? { ...entry, alternatives: rankedChoices(entry) } : entry
 }

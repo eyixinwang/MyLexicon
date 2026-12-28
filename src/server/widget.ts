@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { QUERY_LIMIT } from '../ai/entry'
 import { needsExplanation, type EntryData } from '../domain/model'
 import { versionTextKey } from '../domain/sentenceVersions'
+import { compactWordForms, wordFormsFor } from '../domain/wordForms'
 import { Library, RequestError } from './database'
 
 type Scope = 'glance' | 'search'
@@ -91,6 +92,7 @@ function learningDetails(data: EntryData) {
     usage: excerpt(usage, 120) || undefined,
     ...(expression && {
       partOfSpeech: excerpt(data.partOfSpeech, 40) || undefined,
+      wordForms: excerpt(compactWordForms(wordFormsFor(data)), 160) || undefined,
       pronunciationUk: uk || undefined,
       pronunciationUs: us || undefined,
       pronunciation: !uk && !us ? excerpt(data.pronunciation, 80) || undefined : undefined,

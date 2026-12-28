@@ -14,6 +14,14 @@ Concise English explanation of the relevant meaning.
 
 Part of speech or phrase function, e.g. noun, phrasal verb. Empty for a sentence.
 
+## wordForms
+
+Inflections of the main English word in this sense only. One item per applicable kind. Empty for phrases, sentences and words without applicable forms.
+
+## wordForms.value
+
+English spelling only, at most 80 characters. Use " / " between accepted variants of the same form, e.g. "was / were". No explanations, placeholders or source quotations.
+
 ## pronunciation
 
 Empty when separate British and American IPA fields are supplied. Never combine dialects here.

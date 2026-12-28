@@ -28,6 +28,8 @@ function phone() {
     status: 200,
     entries: [first, second],
     family: 'large',
+    version: '17.5',
+    timers: [],
     action: null,
     query: {},
     runURL: 'scriptable:///run/MyLexicon',
@@ -41,6 +43,7 @@ function phone() {
       const labels = []
       const buttons = []
       const speakers = []
+      const links = []
       class ListWidget {
         setPadding() {}
         addStack() {
@@ -55,7 +58,11 @@ function phone() {
         addSpacer() {}
         addText(text) {
           labels.push(text)
+          if (this.url?.startsWith('scriptable:')) links.push({ text, url: this.url })
           return {}
+        }
+        setAction(title, options) {
+          this.action = { title, ...options }
         }
         addButton(title, options) {
           buttons.push({ title, ...options })
@@ -64,6 +71,8 @@ function phone() {
           widget = this
         }
       }
+      if (device.noStackActions) delete ListWidget.prototype.setAction
+      if (device.noButtons) delete ListWidget.prototype.addButton
       class Request {
         constructor(url) {
           this.url = url
@@ -92,15 +101,25 @@ function phone() {
       await runInNewContext('(async () => {' + source + '\n})()', {
         config: { runsInApp: inApp, widgetFamily: inApp ? null : device.family },
         args: { widgetAction: device.action, queryParameters: device.query },
+        Device: { systemVersion: () => device.version },
+        Timer: {
+          schedule(ms, repeats, callback) {
+            device.timers.push({ ms, repeats })
+            callback()
+          },
+        },
         URLScheme: { forRunningScript: () => device.runURL },
         SFSymbol: { named: (image) => ({ image }) },
         Size: class {},
-        Speech: {
-          speak(text) {
-            if (device.speechError) throw Error('unavailable')
-            device.spoken.push(text)
-          },
-        },
+        Speech:
+          device.noSpeech && !inApp
+            ? undefined
+            : {
+                speak(text) {
+                  if (device.speechError) throw Error('unavailable')
+                  device.spoken.push(text)
+                },
+              },
         Date: class extends Date {
           static now() {
             return device.now
@@ -143,7 +162,7 @@ function phone() {
           }),
         },
       })
-      return { labels, widget, buttons, speakers }
+      return { labels, widget, buttons, speakers, links }
     },
   }
   return device
@@ -163,26 +182,101 @@ it.each([
     d.entries = [{ ...second, ...ipa }, first]
     if (family === 'medium') d.runURL = 'scriptable:///run?scriptName=My%20Lexicon'
     await d.run(true)
-    const { speakers, widget } = await d.run()
+    const { speakers, widget, links } = await d.run()
     expect(speakers).toHaveLength(1)
     expect(speakers[0]).toMatchObject({ image: 'speaker.wave.2.fill', after })
     expect(widget.url).toMatch(/#entry=Yg$/)
-    const link = new URL(speakers[0].stack.url)
+    expect(speakers[0].stack.url).toBeUndefined()
+    expect(speakers[0].stack.action.id).toBe('pronounce:' + second.cursor)
+    const link = new URL(links.find((item) => item.text === 'Play in app ↗').url)
     expect(link.searchParams.get('pronounce')).toBe(second.cursor)
     expect(link.href).not.toContain(second.text)
     expect(link.href).not.toContain(token)
     const cache = d.cache
-    d.query = Object.fromEntries(link.searchParams)
     d.status = 0
+    d.action = speakers[0].stack.action
+    d.now += 1000
+    const result = await d.run()
+    expect(result.widget.url).toBe(widget.url)
+    expect(result.widget.refreshAfterDate.getTime()).toBe(widget.refreshAfterDate.getTime())
+    expect(result.links).toEqual(links)
+    expect(d.timers).toEqual([{ ms: 1500, repeats: false }])
+    expect(d.spoken).toEqual([second.text])
+    expect(d.cache).toBe(cache)
+    d.action = null
+    d.query = Object.fromEntries(link.searchParams)
     d.now += hour
     const playback = await d.run(true)
     expect(playback.widget).toBeUndefined()
-    expect(d.spoken).toEqual([second.text])
+    expect(d.spoken).toEqual([second.text, second.text])
     expect(d.requests).toHaveLength(1)
     expect(d.cache).toBe(cache)
     expect(d.alerts).toHaveLength(1) // Initial pairing only.
   },
 )
+
+it.each([{ version: '16.6' }, { noButtons: true }, { noSpeech: true }])(
+  'keeps direct speaker links on unsupported widgets %o',
+  async (options) => {
+    const d = Object.assign(phone(), options)
+    d.entries = [second]
+    await d.run(true)
+    const { speakers, links } = await d.run()
+    expect(speakers[0].stack.url).toBe(d.runURL + '?pronounce=' + second.cursor)
+    expect(speakers[0].stack.action).toBeUndefined()
+    expect(links).toEqual([])
+    expect(d.spoken).toEqual([])
+  },
+)
+
+it('supports plain buttons and leaves a usable fallback after widget speech fails', async () => {
+  const d = phone()
+  d.noStackActions = true
+  d.entries = [second, first]
+  await d.run(true)
+  const { buttons, links } = await d.run()
+  expect(buttons.map((button) => button.id)).toEqual(['next', 'pronounce:Yg'])
+  d.action = buttons[1]
+  d.speechError = true
+  const failed = await d.run()
+  expect(failed.links).toEqual([{ text: 'Try in app ↗', url: links[0].url }])
+  expect(d.alerts).toHaveLength(1)
+  expect(d.spoken).toEqual([])
+  d.speechError = false
+  d.action = null
+  d.query = Object.fromEntries(new URL(failed.links[0].url).searchParams)
+  await d.run(true)
+  expect(d.spoken).toEqual([second.text])
+  expect(d.requests).toHaveLength(1)
+})
+
+it('does not advance, fetch, show dialogs or speak for stale or unpaired actions', async () => {
+  const d = phone()
+  d.entries = [second, first]
+  await d.run(true)
+  const action = (await d.run()).speakers[0].stack.action
+  d.action = { id: 'next' }
+  await d.run()
+  d.action = action
+  expect((await d.run()).labels).toContain(first.text)
+  d.action = { id: 'pronounce:' + first.cursor }
+  await d.run()
+  d.action = { id: 'next' }
+  await d.run()
+  d.action = action
+  const cache = d.cache
+  const key = [...d.secrets.keys()][0]
+  d.secrets.clear()
+  expect((await d.run()).labels.join(' ')).toContain('Refresh Glance')
+  expect(d.cache).toBe(cache)
+  d.secrets.set(key, token)
+  d.now += 24 * hour
+  expect((await d.run()).labels.join(' ')).toContain('Refresh Glance')
+  expect(d.cache).toBeNull()
+  expect(d.spoken).toEqual([])
+  expect(d.alerts).toHaveLength(1)
+  expect(d.requests).toHaveLength(1)
+})
 
 it('rejects arbitrary input, stale links, phrases, bonus sentences and expired words', async () => {
   const d = phone()
@@ -296,7 +390,51 @@ it('uses the displayed cursor at the end of a batch and falls back to cached car
   expect((await d.run()).labels).toContain(second.text)
 })
 
-it('renders word details on large only and preserves the right example while advancing offline', async () => {
+it.each(['medium', 'large'])(
+  'shows cached word forms on %s and hides them on non-words',
+  async (family) => {
+    const d = phone()
+    const wordForms = '过去式 wrote · 过去分词 written · 三单 writes · 现在分词 writing'
+    d.entries = [
+      {
+        ...second,
+        text: 'write',
+        meaningZh: '写',
+        wordForms,
+        pronunciationUk: '/raɪt/',
+        example: { en: 'I wrote a letter.', zh: '我写了一封信。' },
+      },
+      { ...first, wordForms: 'unused' },
+    ]
+    const preview = await d.run(true)
+    expect(preview.labels).toContain(wordForms)
+    expect(preview.labels).toContain('I wrote a letter.')
+    d.family = family
+    d.status = 0
+    const card = await d.run()
+    expect(card.labels).toContain(wordForms)
+    expect(card.labels).toContain('写')
+    expect(card.speakers).toHaveLength(1)
+    d.action = { id: 'next' }
+    const phrase = await d.run()
+    expect(phrase.labels).not.toContain('unused')
+    expect(phrase.labels).not.toContain(wordForms)
+    expect(d.requests).toHaveLength(1)
+  },
+)
+
+it('rejects malformed form data without replacing cached comparisons', async () => {
+  const d = phone()
+  const wordForms = '比较级 subtler · 最高级 subtlest'
+  d.entries = [{ ...second, wordForms }]
+  await d.run(true)
+  d.entries = [{ ...second, wordForms: { invalid: true } }]
+  d.action = { id: 'next' }
+  expect((await d.run()).labels).toContain(wordForms)
+  expect(d.cache).not.toContain('invalid')
+})
+
+it('renders pronunciation and examples on large only and preserves the right example while advancing offline', async () => {
   const d = phone()
   d.entries = [
     {
@@ -339,6 +477,7 @@ it('renders word details on large only and preserves the right example while adv
     second.text,
     second.meaningZh,
     'WORD · Library',
+    'Play in app ↗',
     'Open entry ↗',
   ])
   d.family = 'large'

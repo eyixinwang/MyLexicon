@@ -6,6 +6,7 @@ import {
   type TranslationAlternative,
 } from '../domain/model'
 import { normalizeSentenceVersions } from '../domain/sentenceVersions'
+import { wordFormKinds, wordFormLabels, wordFormLimit, wordFormsFor } from '../domain/wordForms'
 
 interface Props {
   entry?: EntryView
@@ -71,6 +72,9 @@ export function EntryEditor({ entry, initialText = '', initialData, onSave, onCa
       )
     if (alternatives.some((alternative) => !alternative.en))
       return setError('Add English text for each alternative, or remove the empty option.')
+    const wordForms = wordFormsFor(data)
+    if (wordForms.some((form) => !/[a-z]/i.test(form.value)))
+      return setError('Use English spellings for word forms or leave them blank.')
     setSaving(true)
     setError('')
     try {
@@ -78,6 +82,7 @@ export function EntryEditor({ entry, initialText = '', initialData, onSave, onCa
         normalizeSentenceVersions({
           ...data,
           text: data.text.trim(),
+          wordForms,
           pronunciationUk: data.pronunciationUk?.trim(),
           pronunciationUs: data.pronunciationUs?.trim(),
           tags: data.tags.map((tag) => tag.trim()).filter(Boolean),
@@ -223,6 +228,29 @@ export function EntryEditor({ entry, initialText = '', initialData, onSave, onCa
             placeholder="Everyday, business, academic…"
           />
         </label>
+        {data.kind === 'word' && (
+          <details className="word-forms-editor">
+            <summary>Word forms · 词形变化 ({wordFormsFor(data).length})</summary>
+            <p>Leave unused forms blank. Separate variants with a slash.</p>
+            <div className="form-grid">
+              {wordFormKinds.map((kind) => (
+                <label className="field" key={kind}>
+                  {wordFormLabels[kind].join(' · ')}
+                  <input
+                    maxLength={wordFormLimit}
+                    value={data.wordForms?.find((form) => form.kind === kind)?.value ?? ''}
+                    onChange={(event) =>
+                      update('wordForms', [
+                        ...(data.wordForms ?? []).filter((form) => form.kind !== kind),
+                        { kind, value: event.target.value },
+                      ])
+                    }
+                  />
+                </label>
+              ))}
+            </div>
+          </details>
+        )}
         <label className="field full">
           Shared spoken & written version
           <textarea

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="utf-8" />
+    <title>MyLexicon · 查询</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body class="popup">
+    <main class="reader-panel">
+      <header>
+        <img src="icon.png" width="26" height="26" alt="" />
+        <h1>MyLexicon</h1>
+        <button type="button" id="open">打开应用 ↗</button>
+      </header>
+      <form>
+        <textarea
+          id="selection"
+          aria-label="输入英文或中文"
+          placeholder="输入英文或中文单词、短语或句子…"
+          rows="3"
+          maxlength="5000"
+          autofocus
+          required
+        ></textarea>
+        <div class="lookup-actions">
+          <button type="submit">Look up · 查询 <span aria-hidden="true">↵</span></button>
+          <button type="button" id="collect" class="secondary">快速收藏</button>
+          <small>Shift + Enter 换行</small>
+        </div>
+      </form>
+      <div id="reader"></div>
+    </main>
+    <script src="capture.js"></script>
+    <script src="panel.js"></script>
+  </body>
+</html>

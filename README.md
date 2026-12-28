@@ -6,7 +6,19 @@ A single-owner English–Chinese vocabulary app with browser capture, offline ed
 
 Enter a Chinese word, phrase or sentence on Home. For example, try **调用** or **我们需要确认一下**. Add context such as **在技术文档里** to narrow the choices. ChatGPT and DeepSeek are asked for 2–4 natural options when the meaning allows. Each choice gives a setting, Chinese usage guidance and any change in meaning. For short expressions, look for a typical pairing such as *call a function* or *invoke a method*.
 
-Use **Copy** for one English expression or save the set as one searchable entry. Home checks your library first. For a saved Chinese match, **Compare with AI** requests a fresh draft using the query. **Save as new entry** keeps the original intact.
+Use **Copy** for one English expression or save the set as one searchable entry.
+
+## Look up saved expressions
+
+**Look up** shows exact and related matches together for English and Chinese searches. Related expressions and translations appear before mentions in notes or examples. Expand a row for its full entry, or use **Show more** to see the next matches.
+
+Choose **Ask AI** to request a fresh answer while keeping the saved matches visible. Only the submitted query goes to the model. **Save as new entry** keeps the originals intact. If there are no matches, Look up asks AI automatically.
+
+## Learn word forms
+
+Word lookups show applicable forms for the main English meaning. For example, **write** has *wrote*, *written*, *writes* and *writing*. **Good** has *better* and *best*. Countable nouns include a plural. Search for a saved form like *written* to find its entry. In Review, the forms appear after **Reveal answer**.
+
+For an older word, look it up and choose **Ask AI**. If the word and part of speech match and the saved entry has no forms, choose **Add forms to saved word**. This keeps your definition, notes and review history. You can also add or correct individual forms under **Edit → Word forms**.
 
 ## Sign in to ChatGPT for Oracle from your Mac
 
@@ -121,10 +133,13 @@ Glance displays English and Chinese together on a large or medium Home Screen wi
 
 The large widget shows the domain, speaking or writing classification, and typical situations from saved register and usage guidance. MyLexicon does not measure usage frequency. For words and phrases it adds the part of speech, UK and US IPA (or a legacy pronunciation), and the shortest distinct English example with its paired translation when space allows. Sentences have more room for the translation. The medium layout stays compact.
 
+Both sizes show saved word forms with compact Chinese labels such as *过去式 wrote · 过去分词 written*. Tap the card to see the full list if it gets cut short. The widget feed and local cache include this display text.
+
 Missing details are skipped. Edit the saved entry to fill them in. New lookups request a typical setting and short examples. The widget makes no AI requests and leaves existing records unchanged.
 
 - Tap **↻ Next** to advance without leaving the Home Screen. The widget uses the local batch when available and schedules the next automatic change about 30 minutes later. This [interactive button](https://scriptable.app/docs/reference/widgetstack/) requires iOS 17 or later and a version of Scriptable with widget actions.
-- Tap the **speaker** after a word’s IPA to open Scriptable and hear the cached word. On medium widgets and words without IPA, the speaker follows the word. Playback uses [Scriptable’s system voice](https://scriptable.app/docs/reference/speech/) and leaves the card and review schedule unchanged. The playback link contains only the script name and record ID. If the card has changed or the cache expired, refresh Glance and try again. For separate UK and US voices, open the full word entry.
+- Tap the **speaker** after a word’s IPA to try playback directly on the Home Screen. On medium widgets and words without IPA, the speaker follows the word. This experimental action requires iOS 17 or later and Scriptable widget actions. It reads the cached word without downloading or advancing cards, changing the rotation timer or recording a review.
+- If the widget stays silent, tap **Play in app ↗** in the footer. It reads **Try in app ↗** if the action reports an error. Both links open Scriptable and use [its system voice](https://scriptable.app/docs/reference/speech/). The speaker opens Scriptable directly when interactive playback is unavailable. The link contains only the script name and record ID. If the card has changed or the cache expired, refresh Glance and try again. For separate UK and US voices, open the full word entry.
 - Tap elsewhere on the card to open the full saved entry in MyLexicon. The URL fragment contains the encoded record ID. It carries no credential. The browser requires owner sign-in and uses tab storage for up to five minutes to return to the entry after login. A moved or edited record opens in its current form. Deleted records and conflicts show an explanation.
 
 ### Set up
@@ -144,6 +159,8 @@ To upgrade, update Scriptable and paste the latest script from Settings over you
 - The feed accepts a bearer token only at `GET /api/widget/entries`. The optional `X-Widget-After` header carries the last regular entry’s cursor so extra sentence turns never skip other entries. Existing tokens can read the expanded feed after deployment. Both widget sizes cache the same batch with the cursor, English and Chinese excerpts, entry type, collection and the learning details above. The feed excludes free-form context, captured passages, source URLs, private notes, history and AI access. Browser captures also omit the passage-specific usage explanation. Review saved examples and usage guidance before displaying them on a shared screen.
 
 ### Check on an iPhone
+
+On a word card, tap the speaker. Check whether the whole word is audible while the Home Screen stays visible. Tap again to replay it. Test **Play in app ↗** separately and confirm Scriptable speaks the same word. Return to the Home Screen and check that the card did not advance. Repeat in airplane mode with a fresh cache. The browser preview tests the browser voice only.
 
 With at least two synced entries, press **Next** on the Home Screen and verify the card changes in place. Tap the new card and verify that the displayed record opens, including after Google sign-in. Check **Next** in airplane mode while the cache is fresh. Reconnect, revoke the token in Settings and use **Refresh and preview** to confirm the access-ended message. Create a fresh token to reconnect. Automated tests use mock Scriptable objects and a temporary server database.
 
@@ -197,7 +214,11 @@ Expect mode 600 on both files, owned by root and mylexicon respectively. The roo
 
 The service refreshes on demand and atomically replaces the encrypted record. A revoked or expired session requires another sign-in. **Disconnect on all devices** removes the local credential and attempts remote revocation. If revocation fails, disconnect MyLexicon in ChatGPT settings. To disable persistence, disconnect first, then remove only `/etc/systemd/system/mylexicon.service.d/chatgpt.conf` and run `sudo systemctl daemon-reload && sudo systemctl restart mylexicon`. Keep the original key. If storage cannot be opened, verify the key, domain and owner configuration before trying to reset anything. Never print the key or credential contents.
 
-Download MyLexicon Capture from Settings after deploying the matching app. In the same browser profile, select a word, phrase or sentence and press **Alt+L** for a Chinese explanation or English translation. Use **Alt+Shift+L** for Quick Save to Revisit without calling AI. On macOS, use Option for Alt. Version 0.1 used the second shortcut for explanations. Check your assignments after updating.
+## Browser capture
+
+Download MyLexicon Capture from Settings after deploying the matching app. Click the extension icon, type or paste English or Chinese and press **Enter** to look it up in the popup. Use **Shift+Enter** for a new line. If text is already selected on a supported page, the popup explains it immediately.
+
+In the same browser profile, select a word, phrase or sentence and press **Alt+L** for a Chinese explanation or English translation. Use **Alt+Shift+L** for Quick Save to Revisit without calling AI. On macOS, use Option for Alt. Version 0.1 used the second shortcut for explanations. Check your assignments after updating.
 
 In **Revisit → Captured**, choose **Explain with AI** to preview a meaning, then **Keep explanation** or dismiss it. You can also edit a capture manually. **Ready** entries can move into Library or practice. See [installation, privacy and side panel instructions](extension/README.md).
 

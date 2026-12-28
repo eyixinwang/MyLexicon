@@ -36,6 +36,7 @@ const exactFields = (data: EntryData) => [
   data.writtenVersion ?? '',
   data.sharedVersion ?? '',
   data.source?.query ?? '',
+  ...(data.kind === 'word' ? data.wordForms ?? [] : []).flatMap((form) => form.value.split('/')),
   ...(data.alternatives ?? []).map((alternative) => alternative.en),
 ]
 
@@ -53,9 +54,8 @@ function indexed(data: EntryData) {
   return row
 }
 
-function relatedMatch(data: EntryData, term: string) {
+function matchesDetails(data: EntryData, term: string) {
   const row = indexed(data)
-  if (row.exact.some((part) => part.includes(term))) return true
   row.extra ??= [
     data.definitionEn,
     data.capture?.text ?? '',
@@ -89,9 +89,20 @@ export function searchEntries(
 ) {
   const term = normalizeQuery(query)
   if (!term) return { exact: [] as EntryView[], related: [] as EntryView[] }
-  const exact = entries.filter((entry) => indexed(entry.data).exact.includes(term))
-  if (mode === 'exact' || (mode === 'lookup' && exact.length)) return { exact, related: [] }
-  const ids = new Set(exact.map((entry) => entry.id))
-  const related = entries.filter((entry) => !ids.has(entry.id) && relatedMatch(entry.data, term))
-  return { exact, related }
+  const exact: EntryView[] = []
+  const related: EntryView[] = []
+  const details: EntryView[] = []
+  for (const entry of entries) {
+    const expressions = indexed(entry.data).exact
+    if (expressions.includes(term)) exact.push(entry)
+    else if (mode !== 'exact') {
+      if (expressions.some((part) => part.includes(term))) related.push(entry)
+      else if (matchesDetails(entry.data, term)) {
+        // Prefer phrases and translations over incidental mentions in notes on Home.
+        if (mode === 'lookup') details.push(entry)
+        else related.push(entry)
+      }
+    }
+  }
+  return { exact, related: details.length ? related.concat(details) : related }
 }

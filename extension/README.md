@@ -1,6 +1,8 @@
-# MyLexicon Capture 0.5
+# MyLexicon Capture 0.6
 
-Select a word, phrase or sentence while reading. Use one of two commands to decide whether to look it up now or save it for later.
+Click the toolbar icon, type or paste English or Chinese, then press **Enter** or click **Look up · 查询**. Use **Shift+Enter** for a new line. Results appear below the input. Choose **快速收藏** to save typed text to Revisit without AI.
+
+When reading, select a word, phrase or sentence and use either shortcut.
 
 | Action | Mac | Windows / Linux |
 | --- | --- | --- |
@@ -16,7 +18,7 @@ Select a word, phrase or sentence while reading. Use one of two commands to deci
 
 ## Read and collect
 
-- The toolbar icon explains the selection. The selection’s right-click menu also offers Quick Save and **Open in side panel**. Highlighting text alone does nothing.
+- If text is already selected on a supported page, clicking the toolbar icon fills the box and explains it immediately. Type to replace it. Even when the browser blocks page access, you can still use the box. The selection’s right-click menu also offers Quick Save and **Open in side panel**. Highlighting text alone does nothing.
 - Use **展开解释** for usage, examples and alternatives when available. UK and US playback uses matching local voices on the device. A streamed preview can appear before the complete answer. Choose **加入 Revisit** to save a complete explanation, or **保存释义** to fill a previous Quick Save. Escape and clicking outside the floating card dismiss it.
 - **Quick Save** adds the selection immediately. Use **撤销** while the confirmation is visible. Undo expires after 30 seconds at most and refuses to overwrite newer changes. **先收藏** switches a lookup to Quick Save. A running lookup may already have used AI.
 - When a PDF viewer or embedded document prevents selection access, right-click the pinned extension icon, choose **Open in side panel** and paste text. Some viewers also supply selected text through the context menu. Pasted or edited text has no automatic source link. The extension does not extract PDF files or perform OCR.
@@ -30,7 +32,7 @@ Repeated Quick Saves of the same selection, passage and source increment its enc
 ## Data and connection
 
 - Capture runs on demand using active-tab access. The hosted ZIP grants persistent host access only to the configured MyLexicon origin. The extension stores the service address and temporary routing information. API keys and login credentials stay with MyLexicon.
-- A new AI lookup sends the selection (up to 5,000 characters) and nearby text when available. The page title and URL are excluded from the provider request. Avoid submitting sensitive passages. Unsaved explanations expire after 30 minutes or when the service tab reloads or closes.
+- A new AI lookup sends up to 5,000 characters. Only unedited page selections can include nearby text. Typed and edited queries have no page context or source link. The page title and URL are excluded from the provider request. Avoid submitting sensitive passages. Unsaved explanations expire after 30 minutes or when the service tab reloads or closes.
 - Saved items include the original selection, context, timestamp and, when available, the title and source URL without query or fragment. Paths can still contain personal information. MyLexicon writes to its local database before confirming and uses normal sync, backups and revision history. Undo adds a compensating revision. It does not erase history.
 - An unlocked service tab is needed to save. If you lose connectivity, keep it open for local saves and cached explanations. If a save fails, retry or check Revisit before leaving the page.
 

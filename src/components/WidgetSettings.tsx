@@ -3,18 +3,25 @@ import glanceScript from '../../widget/MyLexicon.js?raw'
 import searchScript from '../../widget/MyLexiconSearch.js?raw'
 import { localPreview, post } from '../data/api'
 import { SpeakWord } from './EntryPronunciation'
+import { compactWordForms } from '../domain/wordForms'
 
 type Access = { active: boolean; token?: string }
 
 const examples = [
   {
-    kind: 'WORD  ·  noun',
-    english: 'draft',
-    ipa: 'UK  /drɑːft/     US  /dræft/',
-    chinese: '草稿，初稿',
+    kind: 'WORD  ·  verb',
+    english: 'write',
+    ipa: 'UK & US  /raɪt/',
+    chinese: '写，撰写',
+    forms: compactWordForms([
+      { kind: 'pastTense', value: 'wrote' },
+      { kind: 'pastParticiple', value: 'written' },
+      { kind: 'thirdPersonSingular', value: 'writes' },
+      { kind: 'presentParticiple', value: 'writing' },
+    ]),
     classification: 'Speaking & writing  ·  Business',
-    guidance: '中性 · 请同事审阅初稿',
-    example: { en: 'Could you review my first draft?', zh: '你能帮我看看初稿吗？' },
+    guidance: '中性 · 撰写报告或邮件',
+    example: { en: 'She wrote the report yesterday.' },
     collection: 'Library',
   },
   {
@@ -38,7 +45,7 @@ const examples = [
 
 function GlancePreview() {
   const [index, setIndex] = useState(0)
-  const { kind, english, ipa, chinese, classification, guidance, example, collection } =
+  const { kind, english, ipa, chinese, forms, classification, guidance, example, collection } =
     examples[index]
   return (
     <div
@@ -67,17 +74,20 @@ function GlancePreview() {
         <div lang="zh-Hans" className="glance-meaning">
           {chinese}
         </div>
+        {forms && <div className="glance-forms">{forms}</div>}
         <small>{classification}</small>
         <span lang="zh-Hans">{guidance}</span>
         {example && (
           <div className="glance-usage">
             <div lang="en">{example.en}</div>
-            <span lang="zh-Hans">{example.zh}</span>
+            {example.zh && <span lang="zh-Hans">{example.zh}</span>}
           </div>
         )}
       </div>
       <div>
-        <span>{collection}</span> Open entry ↗
+        <span>{collection}</span>
+        {ipa && <span>Play in app ↗</span>}
+        Open entry ↗
       </div>
     </div>
   )
@@ -187,10 +197,12 @@ export function WidgetSettings({ search = false }: { search?: boolean }) {
           </p>
           <GlancePreview />
           <p>
-            Try Next to preview a word, phrase or sentence. The large widget shows saved
-            pronunciation, usage and an example when available. Tap the speaker after a word’s IPA
-            to open Scriptable and hear the word in your phone’s voice. Tap the card itself for
-            separate UK and US playback in MyLexicon.
+            Try Next to preview a word, phrase or sentence. Medium and large widgets show saved word
+            forms when available. The large widget also shows pronunciation, usage and an example
+            when available. On supported iPhones, tap the speaker to try listening from the Home
+            Screen. If you hear nothing, tap <strong>Play in app ↗</strong> to hear the word in
+            Scriptable. On older widgets the speaker opens Scriptable directly. Tap the card for
+            separate UK and US voices.
           </p>
         </>
       )}
@@ -309,7 +321,7 @@ export function WidgetSettings({ search = false }: { search?: boolean }) {
           <p className="helper">
             {search
               ? 'Search requires an internet connection. Each link expires after five minutes. The Search token can only submit queries.'
-              : 'Anyone with the token can read expressions, meanings, pronunciation, usage details and example excerpts. Signing out leaves it active. The widget checks for updates every four hours and can show cached entries for up to a day offline.'}
+              : 'Anyone with the token can read expressions, meanings, word forms, pronunciation, usage details and example excerpts. Signing out leaves it active. The widget checks for updates every four hours and can show cached entries for up to a day offline.'}
           </p>
         </>
       )}

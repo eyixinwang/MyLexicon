@@ -78,16 +78,16 @@ describe('library usage filters', () => {
   })
 })
 
-it('retains related matches in Library while avoiding extra work in lookup and exact-only modes', () => {
+it('shows related phrases before incidental mentions on Home while preserving Library order', () => {
   const list = [
-    entry('one', { text: 'keep' }),
-    entry('two', { text: 'keep going' }),
+    entry('one', { text: 'keep', usage: 'keep going' }),
     entry('three', { usage: 'keep' }),
+    entry('two', { text: 'keep going' }),
   ]
   expect(ids(searchEntries(list, 'KEEP!', 'lookup').exact)).toEqual(['one'])
-  expect(searchEntries(list, 'keep', 'lookup').related).toEqual([])
-  expect(ids(searchEntries(list, 'keep').related)).toEqual(['two', 'three'])
+  expect(ids(searchEntries(list, 'keep', 'lookup').related)).toEqual(['two', 'three'])
+  expect(ids(searchEntries(list, 'keep').related)).toEqual(['three', 'two'])
   expect(searchEntries(list, 'going', 'exact').related).toEqual([])
-  expect(ids(searchEntries(list, 'going', 'lookup').related)).toEqual(['two'])
+  expect(ids(searchEntries(list, 'going', 'lookup').related)).toEqual(['two', 'one'])
   expect(searchEntries([entry('two', { text: 'move on' })], 'going', 'lookup').related).toEqual([])
 })

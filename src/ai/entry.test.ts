@@ -12,6 +12,7 @@ const answer = () => ({
   meaningZh: '抽出时间做某事',
   definitionEn: 'Finally find time to do something.',
   partOfSpeech: 'phrasal verb',
+  wordForms: [],
   pronunciation: '',
   pronunciationUk: '',
   pronunciationUs: '',

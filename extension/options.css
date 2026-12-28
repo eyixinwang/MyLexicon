@@ -83,3 +83,51 @@ button {
   padding: 12px;
   margin: 10px 0;
 }
+.popup {
+  width: 380px;
+}
+.popup main {
+  padding: 15px 16px;
+}
+.popup header,
+.lookup-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.popup h1 {
+  font: bold 21px Georgia, serif;
+  margin: 0;
+}
+.popup #open {
+  background: transparent;
+  color: #285742;
+  margin-left: auto;
+  padding: 6px 0 6px 8px;
+}
+.popup form {
+  margin: 13px 0 0;
+}
+.popup textarea {
+  margin: 0 0 12px;
+  max-height: 240px;
+}
+.popup textarea:focus {
+  outline: 2px solid #36795e;
+  outline-offset: 1px;
+}
+.lookup-actions button {
+  font-size: 13px;
+  padding: 10px 12px;
+}
+.lookup-actions span {
+  margin-left: 4px;
+}
+.lookup-actions small {
+  color: #546b5d;
+  font-size: 11px;
+  margin-left: auto;
+}
+.popup #reader:not(:empty) {
+  margin-top: 14px;
+}

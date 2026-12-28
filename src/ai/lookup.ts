@@ -7,13 +7,14 @@ import {
   type Operation,
 } from '../domain/model'
 import { searchEntries } from '../domain/search'
-import { isChineseSelection, validateQuery } from './entry'
+import { validateQuery } from './entry'
 
-// Only an explicit comparison may bypass an exact saved translation.
+// Only an explicit comparison may bypass an exact saved match.
 export type LookupMode = 'saved-first' | 'exact' | 'compare'
 
 type LookupResult =
-  { source: 'saved' | 'related'; entries: EntryView[] } | { source: 'generated'; data: EntryData }
+  | { source: 'saved' | 'related'; exact: EntryView[]; related: EntryView[] }
+  | { source: 'generated'; data: EntryData }
 
 export async function resolveQuery(
   query: string,
@@ -23,13 +24,15 @@ export async function resolveQuery(
 ): Promise<LookupResult> {
   const text = validateQuery(query)
   const library = Array.isArray(snapshot) ? deriveLibrary(snapshot) : snapshot
-  const matches = searchEntries(
-    library.entries.filter((e) => !needsExplanation(e.data)),
-    text,
-    mode === 'saved-first' ? 'lookup' : 'exact',
-  )
-  if (matches.exact.length && !(mode === 'compare' && isChineseSelection(text)))
-    return { source: 'saved', entries: matches.exact }
+  const matches =
+    mode === 'compare'
+      ? undefined
+      : searchEntries(
+          library.entries.filter((e) => !needsExplanation(e.data)),
+          text,
+          mode === 'saved-first' ? 'lookup' : 'exact',
+        )
+  if (matches?.exact.length) return { source: 'saved', ...matches }
   const conflictMatches = library.conflicts.some((conflict) =>
     conflict.versions.some(
       (version) =>
@@ -52,6 +55,6 @@ export async function resolveQuery(
     throw new Error(
       'Saved versions of this expression have a conflict. Resolve it in Settings first.',
     )
-  if (matches.related.length) return { source: 'related', entries: matches.related }
+  if (matches?.related.length) return { source: 'related', ...matches }
   return { source: 'generated', data: await generate(text) }
 }

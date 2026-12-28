@@ -1181,6 +1181,26 @@ p {
 }
 .query-result-heading {
   font-size: 0.9rem;
+  margin-bottom: 12px;
+}
+.query-result-heading > div {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.query-result-heading .query-submitted {
+  color: #607567;
+  margin-top: 4px;
+}
+.lookup-matches h3 {
+  font-size: 0.85rem;
+  color: #486253;
+  margin: 18px 0 8px;
+}
+.lookup-matches h3 span {
+  font-weight: 500;
+}
+.lookup-matches > .text-button {
+  margin-top: 8px;
 }
 .query-submitted {
   overflow-wrap: anywhere;
@@ -1282,6 +1302,40 @@ p {
   font-size: 0.9rem;
   margin: 6px 0 0;
   overflow-wrap: anywhere;
+}
+.add-word-forms {
+  display: block;
+  margin-top: 10px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.word-forms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 12px 18px;
+  margin: 16px 0;
+  padding: 14px 16px;
+  background: #f1f5ed;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.word-forms dt {
+  font-size: 0.74rem;
+  color: #506858;
+}
+.word-forms dd {
+  margin: 4px 0 0;
+  font-weight: 600;
+  color: #245447;
+}
+.word-forms-editor {
+  grid-column: 1 / -1;
+  color: #4d6254;
+  font-size: 0.82rem;
+}
+.word-forms-editor summary {
+  font-weight: 700;
+  cursor: pointer;
 }
 .translation-alternatives {
   margin: 20px 0;
@@ -1754,6 +1808,10 @@ p {
 .glance-ipa {
   white-space: pre-wrap;
   font-size: 0.88rem;
+}
+.glance-forms {
+  font-weight: 600;
+  margin-bottom: 5px;
 }
 .glance-usage {
   background: #e7eee4;

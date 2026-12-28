@@ -20,4 +20,4 @@ Write the instructions directly in the file. The app sends the Markdown as plain
 
 In **fields.md**, leave each `##` heading unchanged and edit its paragraph. For example, to adjust usage advice, edit the text under `## usage`. The headings identify fields in the structured response. Types, required fields and item limits are defined in [entry.ts](../entry.ts).
 
-Run `npm test` and `npm run build` from the project root. The build bundles the files. To update the live site, commit the edits and push to main through the normal deployment workflow. Changing server instructions restarts the backend on deployment, so sign in again and reconnect ChatGPT. Try a new expression because saved matches bypass AI.
+Run `npm test` and `npm run build` from the project root. The build bundles the files. To update the live site, commit the edits and push to main through the normal deployment workflow. Changing server instructions restarts the backend on deployment, so sign in again and reconnect ChatGPT. Try a new expression or choose **Ask AI** above the saved matches.

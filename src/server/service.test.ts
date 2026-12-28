@@ -460,6 +460,7 @@ it('feeds only current display fields, including ungraded Revisit and legacy Lib
   const edited = entry('a', '  current\n  expression  ', [old.id])
   Object.assign(edited.value!, {
     partOfSpeech: 'noun',
+    wordForms: [{ kind: 'plural', value: '  expressions  ' }],
     pronunciationUk: ' /a/ ',
     pronunciationUs: '/b/',
     pronunciation: 'redundant legacy text',
@@ -482,6 +483,7 @@ it('feeds only current display fields, including ungraded Revisit and legacy Lib
     domain: '日常交流',
     usage: 'private words from the source',
     pronunciationUk: 'unused',
+    wordForms: [{ kind: 'pastTense', value: 'unused' }],
     partOfSpeech: 'unused',
     examples: [{ en: 'unused', zh: 'unused' }],
     capture: {
@@ -523,6 +525,7 @@ it('feeds only current display fields, including ungraded Revisit and legacy Lib
       kind: 'word',
       collection: 'library',
       partOfSpeech: 'noun',
+      wordForms: '复数 expressions',
       pronunciationUk: '/a/',
       pronunciationUs: '/b/',
       medium: 'both',

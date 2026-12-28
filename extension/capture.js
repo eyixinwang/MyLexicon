@@ -251,6 +251,22 @@
         }
         if (!d.pronunciationUs && !d.pronunciationUk) note('音标', d.pronunciation)
       }
+      if (d.kind === 'word' && d.wordForms?.length) {
+        const labels = {
+          base: '原形',
+          pastTense: '过去式',
+          pastParticiple: '过去分词',
+          thirdPersonSingular: '三单',
+          presentParticiple: '现在分词',
+          plural: '复数',
+          comparative: '比较级',
+          superlative: '最高级',
+        }
+        note(
+          '词形变化',
+          d.wordForms.map(({ kind, value }) => labels[kind] + ' ' + value).join(' · '),
+        )
+      }
       note('用法', d.usage)
       note('英文释义', d.definitionEn)
       note('语气', [d.register, d.toneNotes].filter(Boolean).join(' · '))
