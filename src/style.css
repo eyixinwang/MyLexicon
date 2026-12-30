@@ -1038,6 +1038,22 @@ p {
 .field.full {
   grid-column: 1/-1;
 }
+.voice-choice {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  margin-top: 16px;
+}
+.voice-choice label,
+.voice-choice small {
+  grid-column: 1 / -1;
+}
+.voice-choice select {
+  min-width: 0;
+}
+.voice-choice small {
+  font-size: 0.78rem;
+  font-weight: 400;
+}
 .field-hint {
   display: inline;
   font-weight: 400;
@@ -1124,6 +1140,18 @@ p {
   resize: vertical;
   padding: 15px 17px;
   line-height: 1.6;
+}
+.query-actions {
+  display: flex;
+  gap: 8px;
+}
+.translation-output {
+  margin-top: 16px;
+  white-space: pre-wrap;
+  min-width: 0;
+}
+.translation-output .text-button {
+  justify-self: end;
 }
 .ai-input .button {
   align-self: stretch;
@@ -1539,6 +1567,10 @@ p {
   .capture-input input {
     width: 100%;
     margin-bottom: 10px;
+  }
+  .query-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .ai-input textarea {
     width: 100%;

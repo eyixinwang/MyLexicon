@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "MyLexicon Capture",
-  "version": "0.6.0",
-  "description": "Look up English or Chinese from the toolbar, explain selected text or collect passages in Revisit for later study.",
+  "version": "0.7.0",
+  "description": "Translate English or Chinese, look up words and collect passages in Revisit from the toolbar or a selection.",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "scripting", "contextMenus", "storage", "sidePanel"],
   "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],

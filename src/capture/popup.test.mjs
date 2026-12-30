@@ -27,12 +27,12 @@ function popup(url = selection.url, getInput = async () => selection) {
     reportValidity: () => !field.message,
   }
   const form = { requestSubmit: () => form.onsubmit({ preventDefault() {} }) }
-  const elements = { textarea: field, form, '#collect': {}, '#open': {} }
+  const elements = { textarea: field, form, '#translate': {}, '#collect': {}, '#open': {} }
   const document = {
     body: { classList: { contains: (value) => value === 'popup' } },
     querySelector: (key) => elements[key],
   }
-  const capture = { show: vi.fn(), close: vi.fn() }
+  const capture = { translate: vi.fn(), show: vi.fn(), close: vi.fn() }
   const chrome = {
     tabs: { query: async () => [{ id: 4, url }], sendMessage: vi.fn(getInput) },
     scripting: { executeScript: vi.fn(async () => {}) },
@@ -47,6 +47,7 @@ function popup(url = selection.url, getInput = async () => selection) {
       handlers.input()
     },
     enter: (options = {}) => handlers.keydown({ key: 'Enter', preventDefault() {}, ...options }),
+    translate: () => elements['#translate'].onclick(),
     collect: () => elements['#collect'].onclick(),
   }
 }
@@ -106,4 +107,17 @@ it('never replaces typed text with a late selection', async () => {
   await new Promise((done) => setTimeout(done, 0))
   expect(p.field.value).toBe('write')
   expect(p.capture.show).not.toHaveBeenCalled()
+})
+
+it('translates just the selected or typed text from either extension form', async () => {
+  for (const name of ['popup.html', 'panel.html'])
+    expect(await read(name)).toContain('id="translate"')
+  const p = popup()
+  await vi.waitFor(() => expect(p.capture.show).toHaveBeenCalledWith(selection))
+  p.translate()
+  expect(p.capture.translate).toHaveBeenCalledWith(selection.text)
+  p.type('  方便明天开会吗？ ')
+  p.translate()
+  expect(p.capture.translate).toHaveBeenLastCalledWith('方便明天开会吗？')
+  expect(p.capture.show).toHaveBeenCalledTimes(1)
 })

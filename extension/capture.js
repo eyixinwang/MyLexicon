@@ -75,6 +75,13 @@
     if (restore && old.focus?.isConnected) old.focus.focus({ preventScroll: true })
   }
   function show(input, quick = false, rect) {
+    display(input, quick ? 'quick' : 'explain', rect)
+  }
+  function translate(text) {
+    display({ text }, 'translate')
+  }
+  function display(input, mode, rect) {
+    let quick = mode === 'quick'
     close()
     const host = document.createElement('div')
     if (!panel)
@@ -181,46 +188,87 @@
       playing?.()
       if (state.speaker === b && playing) return
       const synth = window.speechSynthesis
-      const voice = synth
-        ?.getVoices()
-        .find(
-          (v) =>
-            v.localService &&
-            (v.lang.replaceAll('_', '-').toLowerCase() + '-').startsWith(
-              accent.toLowerCase() + '-',
-            ),
-        )
-      if (!voice || !window.SpeechSynthesisUtterance) {
-        hint.textContent = '设备没有对应的本地语音，请检查系统语音设置。'
+      const unavailable = '设备没有对应的本地语音，请检查系统语音设置。'
+      const failed = '无法播放语音。'
+      if (!synth || !window.SpeechSynthesisUtterance) {
+        hint.textContent = unavailable
         return
       }
-      if (synth.speaking || synth.pending) {
-        hint.textContent = '请等待当前朗读结束。'
-        return
-      }
-      const utterance = new SpeechSynthesisUtterance(text)
-      utterance.voice = voice
-      utterance.lang = voice.lang
-      const finish = () => {
+      let speaking = false
+      let timer
+      function finish(error) {
         if (state.stop !== stop) return
         state.stop = null
+        clearTimeout(timer)
+        synth.removeEventListener('voiceschanged', play)
         b.classList.remove('playing')
+        if (error) hint.textContent = error
       }
-      const stop = () => {
+      function stop() {
         finish()
-        synth.cancel()
+        if (speaking) synth.cancel()
+      }
+      function play() {
+        if (state.stop !== stop || speaking) return
+        try {
+          const voices = synth
+            .getVoices()
+            .filter(
+              (v) =>
+                v.localService &&
+                (v.lang.replaceAll('_', '-').toLowerCase() + '-').startsWith(
+                  accent.toLowerCase() + '-',
+                ),
+            )
+          // Match the app's Automatic choice if the selected voice is no longer installed.
+          const selected = state.voices?.[accent]
+          const voice =
+            (selected && voices.find((v) => v.voiceURI === selected)) ||
+            (accent === 'en-US' &&
+              (voices.find((v) => /\b(premium|enhanced|natural|neural)\b/i.test(v.name)) ??
+                voices.find((v) => /\b(samantha|ava|allison|alex|zira)\b/i.test(v.name)))) ||
+            voices.find((v) => v.default) ||
+            voices[0]
+          if (!voice) return
+          if (synth.speaking || synth.pending) return finish('请等待当前朗读结束。')
+          const utterance = new SpeechSynthesisUtterance(text)
+          utterance.voice = voice
+          utterance.lang = voice.lang.replaceAll('_', '-')
+          utterance.onend = () => finish()
+          utterance.onerror = () => finish(failed)
+          clearTimeout(timer)
+          speaking = true
+          timer = setTimeout(() => {
+            if (state.stop !== stop) return
+            finish(failed)
+            synth.cancel()
+          }, 15000)
+          synth.speak(utterance)
+        } catch {
+          finish(failed)
+        }
       }
       state.stop = stop
       state.speaker = b
       b.classList.add('playing')
-      utterance.onend = finish
-      utterance.onerror = () => {
-        if (state.stop === stop) hint.textContent = '无法播放语音。'
-        finish()
+      // Refresh choices for an already-open reader. A sleeping or closed service
+      // tab must not prevent playback with the last choices from this lookup.
+      let waiting = true
+      function ready(voices) {
+        if (!waiting || state.stop !== stop) return
+        waiting = false
+        clearTimeout(timer)
+        if (voices) state.voices = voices
+        timer = setTimeout(() => finish(unavailable), 2500)
+        synth.addEventListener('voiceschanged', play)
+        play()
       }
-      synth.speak(utterance)
+      if (!state.voices || !state.token) return ready()
+      timer = setTimeout(ready, 350)
+      send({ action: 'voices', token: state.token }).then(ready, () => ready())
     }
     function render(result) {
+      state.voices = result.voices
       const d = result.data
       const sentence = d.kind === 'sentence'
       const translation = /\p{Script=Han}/u.test(input.text)
@@ -403,7 +451,47 @@
         if (state.requestId === requestId) state.requestId = undefined
       }
     }
+    async function translateText() {
+      const requestId = (state.requestId = id())
+      actions.replaceChildren()
+      hint.classList.remove('error')
+      hint.textContent = '正在翻译…'
+      card.classList.add('translation')
+      meaning.lang = /\p{Script=Han}/u.test(input.text) ? 'en' : 'zh-Hans'
+      button('取消', close)
+      try {
+        const { translation } = await send({ action: 'translate', requestId, text: input.text })
+        if (!alive() || state.requestId !== requestId) return
+        if (typeof translation !== 'string' || !translation.trim())
+          throw new Error('翻译未完成，请重试。')
+        meaning.textContent = translation
+        hint.textContent = ''
+        actions.replaceChildren()
+        button('复制', async (b) => {
+          try {
+            await navigator.clipboard.writeText(translation)
+            b.textContent = '已复制'
+          } catch {
+            b.textContent = '请选中文字复制'
+          }
+        })
+      } catch (error) {
+        if (!alive() || state.requestId !== requestId) return
+        meaning.textContent = ''
+        fail(error)
+        actions.replaceChildren()
+        button('重试', translateText)
+        button('打开 MyLexicon', () => open())
+      } finally {
+        if (state.requestId === requestId) state.requestId = undefined
+      }
+    }
     state.preview = (p) => {
+      if (mode === 'translate') {
+        if (typeof p?.translation === 'string' && p.translation.length > meaning.textContent.length)
+          meaning.textContent = p.translation
+        return
+      }
       if (!p?.meaningZh) return
       if (/\p{Script=Han}/u.test(input.text)) heading.textContent = p.text
       meaning.textContent = p.meaningZh
@@ -412,7 +500,8 @@
     if (!input.text || input.text.length > 5000 || !/[a-z\p{Script=Han}]/iu.test(input.text)) {
       hint.textContent = '请选择英文或中文（最多 5000 字符）。'
       button('打开 MyLexicon', () => open())
-    } else if (quick) void collect()
+    } else if (mode === 'translate') void translateText()
+    else if (quick) void collect()
     else {
       heading.classList.toggle('sentence', input.text.length > 60)
       heading.textContent = input.text
@@ -421,7 +510,7 @@
     }
     if (!panel) position()
   }
-  globalThis.__myLexiconCapture = { show, close }
+  globalThis.__myLexiconCapture = { show, translate, close }
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (sender.id !== chrome.runtime.id) return
     if (
@@ -463,6 +552,10 @@
     summary{padding:5px 0}
     .more{border-top:1px solid #dee6d9;padding:4px 0}
     strong{display:block;font-size:11px;color:#68826e;letter-spacing:.05em}
+    .translation header b,.translation h2,.translation .sound,.translation .hint:empty{display:none}
+    .translation header{float:right;margin-left:8px}
+    .translation .meaning{font:16px/1.65 system-ui,sans-serif;margin:0}
+    .translation footer{justify-content:flex-end}
     .toast{padding:10px 14px;width:fit-content;max-width:calc(100vw - 22px);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
     .toast header{order:3}.toast header b,.toast h2,.toast .sound,.toast .meaning{display:none}
     .toast footer,.toast .hint{margin:0}.toast .hint{font-size:14px}

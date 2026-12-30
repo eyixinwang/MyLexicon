@@ -12,6 +12,7 @@ import { createCaptureService } from './service'
 import { parseCaptureRequest } from './protocol'
 import { readingEntry } from '../ai/entry'
 import { resolveQuery } from '../ai/lookup'
+import { selectVoice } from '../audio/pronunciation'
 
 const input = {
   text: 'take issue with',
@@ -29,15 +30,23 @@ const answer: EntryData = {
 function fixture() {
   let locked = false
   const ops: EntryOperation[] = []
+  const translate = vi.fn<Parameters<typeof createCaptureService>[0]['translate']>(
+    async (_text, _signal, show) => {
+      show('请')
+      return '请稍候。'
+    },
+  )
   const generate = vi.fn<Parameters<typeof createCaptureService>[0]['generate']>(async () => answer)
   const persist = vi.fn(async (op: EntryOperation) => {
     if (!ops.some((item) => item.id === op.id)) ops.push(op)
   })
   const changed = vi.fn(async () => {})
+  const operations = vi.fn(async () => [...ops])
   const service = createCaptureService({
     state: () => ({ ready: true, locked, deviceId: 'test-device' }),
-    operations: async () => [...ops],
+    operations,
     generate,
+    translate,
     commit: async (plan) => {
       const op = plan([...ops])
       if (op) await persist(op)
@@ -53,8 +62,10 @@ function fixture() {
   }
   return {
     service,
+    operations,
     ops,
     generate,
+    translate,
     persist,
     changed,
     explain,
@@ -71,6 +82,45 @@ function fixture() {
 afterEach(() => vi.useRealTimers())
 
 describe('browser capture lifecycle', () => {
+  it('shares current voice choices with active previews without saving them to entries', async () => {
+    const storage = new Map<string, string>()
+    vi.stubGlobal('window', {
+      localStorage: { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) },
+    })
+    const f = fixture()
+    try {
+      selectVoice('en-GB', 'british-choice')
+      selectVoice('en-US', 'american-choice')
+      const preview = await f.explain()
+      expect(preview).toMatchObject({
+        voices: { 'en-GB': 'british-choice', 'en-US': 'american-choice' },
+      })
+      await f.service.handle({ action: 'save', token: preview.token })
+      expect(JSON.stringify(f.ops)).not.toContain('-choice')
+      selectVoice('en-US', '')
+      const request = { action: 'voices', token: preview.token }
+      await expect(f.service.handle(request)).resolves.toEqual({
+        'en-GB': 'british-choice',
+        'en-US': '',
+      })
+      const reused = await f.explain()
+      expect(reused).toMatchObject({
+        reused: true,
+        voices: { 'en-GB': 'british-choice', 'en-US': '' },
+      })
+      expect(f.generate).toHaveBeenCalledOnce()
+      await f.service.handle({ action: 'discard', token: preview.token })
+      await expect(f.service.handle(request)).rejects.toThrow('expired')
+      f.lock()
+      await expect(f.service.handle({ action: 'voices', token: reused.token })).rejects.toThrow(
+        'unlock',
+      )
+    } finally {
+      f.service.dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('saves without AI, deduplicates retries, counts encounters and undoes the latest change only', async () => {
     const f = fixture()
     const a = await f.quick('first')
@@ -163,6 +213,7 @@ describe('browser capture lifecycle', () => {
       ready: true,
       locked: true,
       version: 2,
+      canTranslate: true,
       aiReady: false,
     })
     await expect(f.quick('locked')).rejects.toThrow('unlock')
@@ -331,4 +382,43 @@ describe('browser capture lifecycle', () => {
       ).toThrow()
     expect(() => parseCaptureRequest({ action: 'save', token: '<script>' })).toThrow()
   })
+})
+
+it('translates only the requested passage without reading the library or creating a save token', async () => {
+  const f = fixture()
+  const show = vi.fn()
+  const request = { action: 'translate', requestId: 'plain', text: ' Please wait. ', input }
+  expect(parseCaptureRequest(request)).toEqual({
+    action: 'translate',
+    requestId: 'plain',
+    text: 'Please wait.',
+  })
+  expect(await f.service.handle(request, show)).toEqual({ translation: '请稍候。' })
+  expect(show).toHaveBeenCalledWith({ translation: '请' })
+  expect(f.operations).not.toHaveBeenCalled()
+  expect(f.generate).not.toHaveBeenCalled()
+  expect(f.persist).not.toHaveBeenCalled()
+  expect(f.changed).not.toHaveBeenCalled()
+  for (const text of ['  ', 'a'.repeat(5001), null])
+    expect(() => parseCaptureRequest({ ...request, text })).toThrow()
+  f.lock()
+  await expect(f.service.handle(request)).rejects.toThrow('unlock')
+  expect(f.translate).toHaveBeenCalledTimes(1)
+})
+
+it('cancels extension translation and ignores late stream updates', async () => {
+  const f = fixture()
+  const show = vi.fn()
+  f.translate.mockImplementationOnce(async (_text, signal, preview) => {
+    await new Promise((resolve) => signal.addEventListener('abort', resolve))
+    preview('迟到的结果')
+    return '迟到的结果'
+  })
+  const task = f.service.handle(
+    { action: 'translate', requestId: 'cancel-me', text: 'cancel' },
+    show,
+  )
+  await f.service.handle({ action: 'cancel', requestId: 'cancel-me' })
+  await expect(task).rejects.toThrow()
+  expect(show).not.toHaveBeenCalled()
 })

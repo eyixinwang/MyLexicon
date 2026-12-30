@@ -1,4 +1,5 @@
 import { QUERY_LIMIT } from '../ai/entry'
+import type { LookupPreview } from '../ai/chatgpt/preview'
 
 export const CAPTURE_REQUEST = 'mylexicon:capture:request:v1'
 export const CAPTURE_RESPONSE = 'mylexicon:capture:response:v1'
@@ -10,10 +11,13 @@ export interface CaptureInput {
   title: string
 }
 
+export type CapturePreview = LookupPreview | { translation: string }
+
 export type CaptureRequest =
+  | { action: 'translate'; requestId: string; text: string }
   | { action: 'ping' }
   | { action: 'explain' | 'quick'; requestId: string; input: CaptureInput }
-  | { action: 'save' | 'discard' | 'undo'; token: string }
+  | { action: 'save' | 'discard' | 'undo' | 'voices'; token: string }
   | { action: 'cancel'; requestId: string }
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -23,9 +27,22 @@ const identifier = (value: unknown): value is string =>
 
 export function parseCaptureRequest(value: unknown): CaptureRequest {
   if (!record(value)) throw new Error('Invalid capture request.')
+  if (value.action === 'translate') {
+    if (
+      !identifier(value.requestId) ||
+      typeof value.text !== 'string' ||
+      !value.text.trim() ||
+      value.text.length > QUERY_LIMIT
+    )
+      throw new Error('Enter up to 5000 characters to translate.')
+    return { action: 'translate', requestId: value.requestId, text: value.text.trim() }
+  }
   if (value.action === 'ping') return { action: 'ping' }
   if (
-    (value.action === 'save' || value.action === 'discard' || value.action === 'undo') &&
+    (value.action === 'save' ||
+      value.action === 'discard' ||
+      value.action === 'undo' ||
+      value.action === 'voices') &&
     identifier(value.token)
   )
     return { action: value.action, token: value.token }

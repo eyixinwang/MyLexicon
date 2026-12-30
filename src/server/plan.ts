@@ -8,6 +8,7 @@ import {
   authorization,
   exchange,
   generatePlanEntry,
+  generatePlanTranslation,
   listPlanModels,
   PlanError,
   renew,
@@ -237,10 +238,10 @@ export class Plan {
     return models
   }
   async request(
-    action: 'models' | 'lookup',
+    action: 'models' | 'lookup' | 'translate',
     body: Record<string, unknown>,
     client: AbortSignal,
-    onPreview?: (preview: LookupPreview) => void,
+    onPreview?: (preview: LookupPreview | string) => void,
   ) {
     const controller = this.stop
     const signal = AbortSignal.any([
@@ -270,6 +271,17 @@ export class Plan {
       if (!this.models.size) await this.loadModels(grant, signal)
       if (!this.models.has(model))
         throw new RequestError(400, 'Choose a listed ChatGPT model in Settings.')
+      if (action === 'translate') {
+        const translation = await generatePlanTranslation(
+          grant.access,
+          query,
+          model,
+          signal,
+          onPreview,
+        )
+        signal.throwIfAborted()
+        return translation
+      }
       const result = await generatePlanEntry(
         grant.access,
         query,

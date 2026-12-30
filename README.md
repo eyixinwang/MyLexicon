@@ -2,9 +2,13 @@
 
 A single-owner English–Chinese vocabulary app with browser capture, offline edits, revision history, conflict resolution and spaced repetition. A self-managed Linux VM serves the browser app and a private API. No GitHub Pages, Drive API, browser-to-Mac pairing or VPN is needed.
 
+## Translate a passage
+
+Choose **Translate** on Home or in the browser extension for a single translation you can copy. Text containing Chinese characters goes to English. English goes to Simplified Chinese. The answer appears as it arrives. Translate sends just the passage to your selected AI provider, skips the library search and leaves your saved entries unchanged. For selected text on a web page, right-click and choose **Translate only · 快速翻译**.
+
 ## Compare English translations
 
-Enter a Chinese word, phrase or sentence on Home. For example, try **调用** or **我们需要确认一下**. Add context such as **在技术文档里** to narrow the choices. ChatGPT and DeepSeek are asked for 2–4 natural options when the meaning allows. Each choice gives a setting, Chinese usage guidance and any change in meaning. For short expressions, look for a typical pairing such as *call a function* or *invoke a method*.
+Enter a Chinese word, phrase or sentence on Home and choose **Look up**. For example, try **调用** or **我们需要确认一下**. Add context such as **在技术文档里** to narrow the choices. ChatGPT and DeepSeek are asked for 2–4 natural options when the meaning allows. Each choice gives a setting, Chinese usage guidance and any change in meaning. For short expressions, look for a typical pairing such as *call a function* or *invoke a method*.
 
 Use **Copy** for one English expression or save the set as one searchable entry.
 
@@ -127,6 +131,10 @@ python3 -B deploy/test_update.py
 - **Server metadata** includes the owner subject, change IDs, sync checkpoints and optional ChatGPT registration identifiers, account numbers and email labels. Entries can include saved page titles, addresses, reading context and AI provenance. Deleted and edited versions remain in the history. Model and display preferences stay on each device.
 - **Library storage** uses `.state/lexicon.db` for the local API and `/var/lib/mylexicon/lexicon.db` under systemd. The development preview uses separate browser storage. Keep manual JSON exports private. No scheduled backup runs.
 
+## Word pronunciation
+
+Use **Settings → Pronunciation** to choose British and American English voices independently. Tap either speaker to compare “schedule” at normal speed. Each choice applies to the matching UK or US speaker in MyLexicon and Capture 0.6.1 or later in the same browser profile. Choose **Automatic** to reset either accent. The iPhone widget uses Scriptable’s system voice.
+
 ## Glance on iPhone
 
 Glance displays English and Chinese together on a large or medium Home Screen widget. It cycles through synced Library and Revisit entries in stable ID order, including entries outside Review. In a full rotation of a mixed batch, each sentence gets two turns and each word or phrase gets one. Extra turns are spaced about half a batch apart. Batches with fewer than three entries or only sentences keep their original order to avoid immediate repeats. A download can interrupt a rotation, so the actual ratio varies. Glance skips deleted or conflicting entries, entries with blank English text and captures still awaiting an explanation. If the Chinese meaning is missing, Glance says so. Long entries may be shortened. Neither viewing nor skipping records a rating.
@@ -139,7 +147,7 @@ Missing details are skipped. Edit the saved entry to fill them in. New lookups r
 
 - Tap **↻ Next** to advance without leaving the Home Screen. The widget uses the local batch when available and schedules the next automatic change about 30 minutes later. This [interactive button](https://scriptable.app/docs/reference/widgetstack/) requires iOS 17 or later and a version of Scriptable with widget actions.
 - Tap the **speaker** after a word’s IPA to try playback directly on the Home Screen. On medium widgets and words without IPA, the speaker follows the word. This experimental action requires iOS 17 or later and Scriptable widget actions. It reads the cached word without downloading or advancing cards, changing the rotation timer or recording a review.
-- If the widget stays silent, tap **Play in app ↗** in the footer. It reads **Try in app ↗** if the action reports an error. Both links open Scriptable and use [its system voice](https://scriptable.app/docs/reference/speech/). The speaker opens Scriptable directly when interactive playback is unavailable. The link contains only the script name and record ID. If the card has changed or the cache expired, refresh Glance and try again. For separate UK and US voices, open the full word entry.
+- The speaker runs only a widget action and never opens Scriptable. It is hidden when the widget lacks speech or interactive controls. Glance uses [Scriptable’s system voice](https://scriptable.app/docs/reference/speech/). If iOS blocks audio or the widget stays silent, you can open the full entry separately for UK and US playback.
 - Tap elsewhere on the card to open the full saved entry in MyLexicon. The URL fragment contains the encoded record ID. It carries no credential. The browser requires owner sign-in and uses tab storage for up to five minutes to return to the entry after login. A moved or edited record opens in its current form. Deleted records and conflicts show an explanation.
 
 ### Set up
@@ -160,7 +168,7 @@ To upgrade, update Scriptable and paste the latest script from Settings over you
 
 ### Check on an iPhone
 
-On a word card, tap the speaker. Check whether the whole word is audible while the Home Screen stays visible. Tap again to replay it. Test **Play in app ↗** separately and confirm Scriptable speaks the same word. Return to the Home Screen and check that the card did not advance. Repeat in airplane mode with a fresh cache. The browser preview tests the browser voice only.
+On a word card, tap the speaker. Check that the whole word is audible while the Home Screen stays visible. Tap again to replay it. Verify that neither tap opens an app or advances the card. Repeat in airplane mode with a fresh cache. The browser preview tests the browser voice only.
 
 With at least two synced entries, press **Next** on the Home Screen and verify the card changes in place. Tap the new card and verify that the displayed record opens, including after Google sign-in. Check **Next** in airplane mode while the cache is fresh. Reconnect, revoke the token in Settings and use **Refresh and preview** to confirm the access-ended message. Create a fresh token to reconnect. Automated tests use mock Scriptable objects and a temporary server database.
 
@@ -187,7 +195,7 @@ Scriptable stores the Search token in Keychain. It can only submit queries. **Re
 
 Edit the [AI instructions and response field descriptions](src/ai/prompts/README.md) in Markdown.
 
-Saved matches are checked first. Review new AI answers before saving. Under **Settings → AI provider**, choose ChatGPT subscription if enabled, or supply a DeepSeek API key for this tab. Select a compatible model. Key-based requests go directly from the browser to that provider. The app never falls back to another provider or billing method.
+**Look up** checks saved matches first. Review new AI answers before saving. Under **Settings → AI provider**, choose ChatGPT subscription if enabled, or supply a DeepSeek API key for this tab. Select a compatible model. Key-based requests go directly from the browser to that provider. The app never falls back to another provider or billing method.
 
 The ChatGPT connection is shared across the owner's Google-authorized devices. Check [eligibility](https://developers.openai.com/siwc/quickstart) and [self-hosted VM requirements](https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms). Set `ENABLE_CHATGPT=true` in `/etc/mylexicon/server.env` and restart the service. By default the grant is memory-only. Local development always uses a separate memory-only grant.
 

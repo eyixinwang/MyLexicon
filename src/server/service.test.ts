@@ -166,6 +166,7 @@ it('denies anonymous data and AI access and rejects cross-site and malformed req
     'ai/start',
     'ai/models',
     'ai/lookup',
+    'ai/translate',
     'ai/disconnect',
     'logout',
   ]) {
@@ -300,6 +301,30 @@ it('connects an owner through the separate callback, shares a renewable grant an
       expect(body.store).toBe(false)
       expect(body.stream).toBe(true)
       expect(init.body).not.toContain('private.example')
+      if (body.input[0].content === '明天见。') {
+        expect(body.instructions).toContain('into English')
+        expect(body.text).toBeUndefined()
+        return new Response(
+          [
+            { type: 'response.output_text.delta', delta: 'See you' },
+            { type: 'response.output_text.delta', delta: ' tomorrow.' },
+            {
+              type: 'response.completed',
+              response: {
+                status: 'completed',
+                output: [
+                  {
+                    type: 'message',
+                    content: [{ type: 'output_text', text: 'See you tomorrow.' }],
+                  },
+                ],
+              },
+            },
+          ]
+            .map((event) => 'data: ' + JSON.stringify(event) + '\n\n')
+            .join(''),
+        )
+      }
       const preview =
         'data: ' +
         JSON.stringify({
@@ -376,6 +401,13 @@ it('connects an owner through the separate callback, shares a renewable grant an
     'event: preview\ndata: {"text":"hello","meaningZh":"你好"}\n\nevent: complete',
   )
   expect(ok.data).not.toMatch(/unfinished|new-access|private-refresh/)
+  const translated = await send('/api/ai/translate', { query: '明天见。', model: 'allowed' }, b, {
+    Accept: 'text/event-stream',
+  })
+  expect(translated.status).toBe(200)
+  expect(translated.data).toBe(
+    'event: preview\ndata: "See you"\n\nevent: preview\ndata: " tomorrow."\n\nevent: complete\ndata: "See you tomorrow."\n\n',
+  )
   const failed = await stream('quota')
   expect(failed.data).toContain('event: preview')
   expect(failed.data).toContain('event: failure')

@@ -2,6 +2,7 @@ import { ApiError, localAI, post, type PlanStatus } from '../../data/api'
 import { EventSourceParserStream } from 'eventsource-parser/stream'
 import { isPreview, type LookupPreview } from './preview'
 import { isEntryData } from '../../domain/validation'
+import { completeTranslation, translationReader } from '../translate'
 import type { ReadingContext } from '../entry'
 
 let status: PlanStatus = { enabled: false, registrations: [] }
@@ -106,9 +107,9 @@ export async function chatGPTModels(signal: AbortSignal) {
   if (!Array.isArray(models)) throw new Error('Invalid model list.')
   return models
 }
-async function readLookup(
+async function readAIStream(
   stream: NonNullable<Response['body']>,
-  show: (preview: LookupPreview) => void,
+  show: (preview: unknown) => void,
   signal: AbortSignal,
 ): Promise<unknown> {
   const reader = stream
@@ -119,9 +120,9 @@ async function readLookup(
     while (true) {
       const { value, done } = await reader.read()
       signal.throwIfAborted()
-      if (done) throw new Error('Lookup interrupted. Nothing was saved.')
+      if (done) throw new Error('Response interrupted. Please try again.')
       const data = JSON.parse(value.data)
-      if (value.event === 'preview' && isPreview(data)) show(data)
+      if (value.event === 'preview') show(data)
       if (value.event === 'failure') throw new ApiError(data.error, data.status, data.disconnected)
       if (value.event === 'complete') return data
     }
@@ -143,9 +144,34 @@ export async function chatGPTLookup(
     { query, model, reading },
     signal,
     onPreview && typeof TextDecoderStream !== 'undefined'
-      ? (stream) => readLookup(stream, onPreview, signal)
+      ? (stream) =>
+          readAIStream(
+            stream,
+            (value) => {
+              if (isPreview(value)) onPreview(value)
+            },
+            signal,
+          )
       : undefined,
   )
   if (!isEntryData(entry)) throw new Error('ChatGPT returned an invalid entry. Nothing was saved.')
   return entry
+}
+
+export async function chatGPTTranslate(
+  query: string,
+  model: string,
+  signal: AbortSignal,
+  show: (text: string) => void,
+) {
+  const reader = translationReader(show)
+  const result = await request(
+    'translate',
+    { query, model },
+    signal,
+    typeof TextDecoderStream === 'undefined'
+      ? undefined
+      : (stream) => readAIStream(stream, reader.append, signal),
+  )
+  return completeTranslation(result)
 }

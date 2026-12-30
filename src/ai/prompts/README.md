@@ -4,7 +4,8 @@ All models use the same instructions. Edit the files according to the task.
 
 | File | When it applies |
 | --- | --- |
-| [tutor.md](tutor.md) | Every request, including tone, grammar, pronunciation and examples |
+| [quickTranslation.md](quickTranslation.md) | Translate only. Keep the `{{target}}` placeholder for automatic direction. |
+| [tutor.md](tutor.md) | Every dictionary lookup, including tone, grammar, pronunciation and examples |
 | [translation.md](translation.md) | Ordinary lookups and translation alternatives |
 | [reading.md](reading.md) | Text selected in the browser and its surrounding passage |
 | [chinese.md](chinese.md) | Additional guidance when the query or selected text includes Chinese |
@@ -12,7 +13,7 @@ All models use the same instructions. Edit the files according to the task.
 
 ## Test a change locally
 
-Run `npm run dev:ai`, open http://127.0.0.1:5173/ and connect ChatGPT in Settings. Save a Markdown edit and repeat an unsaved lookup. See [local testing](../../../README.md#local-chatgpt-testing) for the full steps.
+Run `npm run dev:ai`, open http://127.0.0.1:5173/ and connect ChatGPT in Settings. Save a Markdown edit and repeat an unsaved lookup. For ChatGPT translation prompt edits, restart the local AI server and reconnect before testing **Translate**. See [local testing](../../../README.md#local-chatgpt-testing) for the full steps.
 
 ## Editing tips
 
