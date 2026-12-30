@@ -1,4 +1,5 @@
-export type Accent = 'en-GB' | 'en-US' | 'en'
+export type RegionalAccent = 'en-GB' | 'en-US'
+export type Accent = RegionalAccent | 'en'
 
 export const accentNames = {
   'en-GB': 'British English',
@@ -6,13 +7,47 @@ export const accentNames = {
   en: 'English',
 }
 
-function localVoice(voices: SpeechSynthesisVoice[], accent: Accent) {
-  const matching = voices.filter((voice) => {
+export function localVoices(voices: SpeechSynthesisVoice[], accent: Accent) {
+  const requested = accent.toLowerCase()
+  return voices.filter((voice) => {
     const lang = voice.lang.replaceAll('_', '-').toLowerCase()
-    const requested = accent.toLowerCase()
     return voice.localService && (lang === requested || lang.startsWith(requested + '-'))
   })
-  return matching.find((voice) => voice.default) ?? matching[0]
+}
+
+export function automaticVoice(voices: SpeechSynthesisVoice[], accent: Accent) {
+  if (accent === 'en-US') {
+    const preferred =
+      voices.find((voice) => /\b(premium|enhanced|natural|neural)\b/i.test(voice.name)) ??
+      voices.find((voice) => /\b(samantha|ava|allison|alex|zira)\b/i.test(voice.name))
+    if (preferred) return preferred
+  }
+  return voices.find((voice) => voice.default) ?? voices[0]
+}
+
+const voiceKeys = {
+  'en-GB': 'mylexicon-uk-voice',
+  'en-US': 'mylexicon-us-voice',
+}
+const sessionVoices = new Map<RegionalAccent, string>()
+
+export function savedVoice(accent: RegionalAccent) {
+  const sessionVoice = sessionVoices.get(accent)
+  if (sessionVoice !== undefined) return sessionVoice
+  try {
+    return window.localStorage.getItem(voiceKeys[accent]) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function selectVoice(accent: RegionalAccent, id: string) {
+  try {
+    window.localStorage.setItem(voiceKeys[accent], id)
+    sessionVoices.delete(accent)
+  } catch {
+    sessionVoices.set(accent, id)
+  }
 }
 
 // All cards share the browser speech queue. Only its current owner may cancel it.
@@ -49,12 +84,17 @@ export function pronounceWord(word: string, accent: Accent, done: (error?: strin
     try {
       const voices = synth.getVoices()
       if (!voices.length) return // The browser may still be discovering voices.
-      const voice = localVoice(voices, accent)
-      if (!voice) return finish(unavailable)
+      const matching = localVoices(voices, accent)
+      const selected = accent !== 'en' && savedVoice(accent)
+      const voice =
+        (selected && matching.find((v) => v.voiceURI === selected)) ||
+        automaticVoice(matching, accent)
+      // The browser may publish remote voices before the installed ones.
+      if (!voice) return
 
       const utterance = new SpeechSynthesisUtterance(word.trim())
       utterance.voice = voice
-      utterance.lang = voice.lang
+      utterance.lang = voice.lang.replaceAll('_', '-')
       utterance.onend = () => finish()
       utterance.onerror = () => finish(failed)
       speaking = true

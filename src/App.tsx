@@ -5,6 +5,7 @@ import { AISettings } from './components/AISettings'
 import { WidgetSettings } from './components/WidgetSettings'
 import { TranslationAlternatives } from './components/TranslationAlternatives'
 import { EntryPronunciation } from './components/EntryPronunciation'
+import { PronunciationSettings } from './components/PronunciationSettings'
 import { WordForms } from './components/WordForms'
 import { EntryVersions } from './components/EntryVersions'
 import { LibraryUsageFilter } from './components/LibraryUsageFilter'
@@ -21,11 +22,9 @@ import {
   needsExplanation,
   entryCategory,
   newEntryOperation,
-  newReviewOperation,
   type EntryData,
   type EntryOperation,
   type EntryView,
-  type RatingValue,
   type EntryCategory,
 } from './domain/model'
 import { filterLibraryEntries, type UsageFilter } from './domain/search'
@@ -33,7 +32,6 @@ import { addMissingWordForms } from './domain/wordForms'
 import { entryVersions, normalizeSentenceVersions, versionTextKey } from './domain/sentenceVersions'
 import { resolveQuery } from './ai/lookup'
 import { isChineseSelection } from './ai/entry'
-import { isDue } from './domain/review'
 import { parseOperations } from './domain/validation'
 import {
   addImportedOperations,
@@ -52,7 +50,7 @@ import { localAI, localPreview, post, type Account } from './data/api'
 import { syncLibrary } from './data/sync'
 import { linkedEntryId, linkedSearchId } from './data/entryLink'
 import { AccountGate } from './components/AccountGate'
-import { canConnect, connectionHint, lookupAI } from './ai/providerClient'
+import { canConnect, connectionHint, lookupAI, translateAI } from './ai/providerClient'
 import { initialProfile, sourceLabel } from './ai/providerConfig'
 import { checkSharedConnection, chatGPTStatus } from './ai/chatgpt/client'
 import type { LookupPreview } from './ai/chatgpt/preview'
@@ -60,14 +58,16 @@ import { createCaptureService } from './capture/service'
 import { listenForCapture } from './capture/bridge'
 import { Revisit } from './components/Revisit'
 
-type Page = 'lookup' | 'library' | 'revisit' | 'review' | 'settings'
+const navigation = [
+  ['lookup', '✦', 'Home'],
+  ['library', '▤', 'Library'],
+  ['revisit', '↺', 'Revisit'],
+  ['settings', '⚙', 'Settings'],
+] as const
+type Page = (typeof navigation)[number][0]
 type EditorState = { entry?: EntryView; initialText?: string } | null
 
-async function explainReading(
-  input: { text: string; context: string },
-  signal: AbortSignal,
-  onPreview?: (value: LookupPreview) => void,
-) {
+async function readingProfile(signal: AbortSignal) {
   const profile = await readAIProfile()
   if (!navigator.onLine) throw new Error('You’re offline. Save the selection and explain it later.')
   if (
@@ -79,6 +79,15 @@ async function explainReading(
     await checkSharedConnection(signal)
   if (!canConnect(profile)) throw new Error(connectionHint(profile))
   signal.throwIfAborted()
+  return profile
+}
+
+async function explainReading(
+  input: { text: string; context: string },
+  signal: AbortSignal,
+  onPreview?: (value: LookupPreview) => void,
+) {
+  const profile = await readingProfile(signal)
   return lookupAI(input.text, profile, signal, { context: input.context }, onPreview)
 }
 
@@ -230,7 +239,7 @@ export function EntryCard({
           ))}
         </div>
       )}
-      {!draft && (
+      {!draft && (onEdit || onDelete) && (
         <div className="card-actions">
           {onEdit && (
             <button className="text-button" onClick={onEdit}>
@@ -242,7 +251,6 @@ export function EntryCard({
               Delete
             </button>
           )}
-          {entry.data.practiceEnabled && <span className="practice-mark">● In review</span>}
         </div>
       )}
     </article>
@@ -308,8 +316,6 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
     }
     setSection(next)
   }
-  const [revealed, setRevealed] = useState(false)
-  const [reviewIndex, setReviewIndex] = useState(0)
   const fileInput = useRef<HTMLInputElement>(null)
   const syncBusy = useRef(false)
   const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -368,19 +374,11 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
     [library],
   )
   const revisitEntries = library.entries.filter((entry) => isRevisitEntry(entry.data))
-  const due = useMemo(
-    () =>
-      libraryEntries.filter(
-        (entry) => entry.data.practiceEnabled && isDue(entry.id, library.reviews),
-      ),
-    [library, libraryEntries],
-  )
   const filtered = useMemo(
     () => filterLibraryEntries(libraryEntries, query, usageFilter),
     [libraryEntries, query, usageFilter],
   )
   const categoryEntries = filtered.filter((entry) => entryCategory(entry.data.kind) === category)
-  const currentReview = due[reviewIndex % Math.max(1, due.length)]
 
   const runSync = useCallback(
     async (manual = false) => {
@@ -442,6 +440,8 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
       },
       operations: getOperations,
       generate: explainReading,
+      translate: async (text, signal, show) =>
+        translateAI(text, await readingProfile(signal), signal, show),
       commit: commitCapture,
       changed: () => captureChanged.current(),
     })
@@ -585,11 +585,11 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
     setMessage('Explanation saved. Find it in Revisit → Ready.')
   }
 
-  async function finishRevisit(entry: EntryView, practice: boolean) {
+  async function finishRevisit(entry: EntryView) {
     try {
       if (needsExplanation(entry.data)) throw new Error('Add a meaning in Revisit first.')
-      await saveEntry({ ...entry.data, collection: 'library', practiceEnabled: practice }, entry)
-      setMessage(practice ? 'Moved to Library and added to practice.' : 'Moved to Library.')
+      await saveEntry({ ...entry.data, collection: 'library' }, entry)
+      setMessage('Moved to Library.')
     } catch (reason) {
       setError(errorText(reason))
     }
@@ -611,19 +611,6 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
       )
       await refresh()
       setMessage('Conflict resolved on this device.')
-      queueSync()
-    } catch (reason) {
-      setError(errorText(reason))
-    }
-  }
-
-  async function rateReview(rating: RatingValue) {
-    if (!currentReview) return
-    try {
-      await addLocalOperation(newReviewOperation(currentReview.id, rating, deviceId))
-      await refresh()
-      setRevealed(false)
-      setReviewIndex(0)
       queueSync()
     } catch (reason) {
       setError(errorText(reason))
@@ -688,15 +675,7 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
           </div>
         </div>
         <nav className="nav" aria-label="Main navigation">
-          {(
-            [
-              ['lookup', '✦', 'Home'],
-              ['library', '▤', 'Library'],
-              ['revisit', '↺', 'Revisit'],
-              ['review', '◷', 'Review'],
-              ['settings', '⚙', 'Settings'],
-            ] as const
-          ).map(([name, icon, label]) => (
+          {navigation.map(([name, icon, label]) => (
             <button
               key={name}
               className={`nav-item ${page === name ? 'active' : ''}`}
@@ -708,7 +687,6 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
             >
               <span aria-hidden="true">{icon}</span>
               <span>{label}</span>
-              {name === 'review' && due.length > 0 && <em>{due.length}</em>}
               {name === 'revisit' && revisitEntries.length > 0 && <em>{revisitEntries.length}</em>}
             </button>
           ))}
@@ -782,13 +760,7 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                       <>
                         <button
                           className="button primary"
-                          onClick={() => void finishRevisit(linkedEntry, true)}
-                        >
-                          Start practice
-                        </button>
-                        <button
-                          className="button secondary"
-                          onClick={() => void finishRevisit(linkedEntry, false)}
+                          onClick={() => void finishRevisit(linkedEntry)}
                         >
                           Move to Library
                         </button>
@@ -903,11 +875,6 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                   <span>YOUR COLLECTION</span>
                   <strong>{library.entries.length}</strong>
                   <p>saved expressions</p>
-                </div>
-                <div className="overview-card accent">
-                  <span>READY TO PRACTISE</span>
-                  <strong>{due.length}</strong>
-                  <p>due for review</p>
                 </div>
                 <div className="overview-card">
                   <span>LAST SYNC</span>
@@ -1074,74 +1041,6 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
               onSettings={() => setPage('settings')}
             />
           )}
-          {page === 'review' && (
-            <>
-              <div className="page-heading">
-                <span className="eyebrow">A LITTLE AT A TIME</span>
-                <h1>Review</h1>
-                <p>Try to remember before revealing the answer.</p>
-              </div>
-              <div className="review-summary">
-                <span>Due now</span>
-                <strong>{due.length}</strong>
-                <span>
-                  of {libraryEntries.filter((entry) => entry.data.practiceEnabled).length} in review
-                </span>
-              </div>
-              {currentReview ? (
-                <section className="review-card">
-                  <span className="eyebrow">RECALL THE ENGLISH</span>
-                  <h2>
-                    {currentReview.data.meaningZh ||
-                      currentReview.data.context ||
-                      'Recall this expression'}
-                  </h2>
-                  {!revealed ? (
-                    <button className="button primary" onClick={() => setRevealed(true)}>
-                      Reveal answer
-                    </button>
-                  ) : (
-                    <>
-                      <div className="answer">
-                        <span>THE EXPRESSION</span>
-                        <h3>{currentReview.data.text}</h3>
-                        {currentReview.data.kind === 'word' && (
-                          <EntryPronunciation data={currentReview.data} />
-                        )}
-                        <WordForms data={currentReview.data} />
-                        {currentReview.data.context && <p>“{currentReview.data.context}”</p>}
-                        {currentReview.data.notes && <p>{currentReview.data.notes}</p>}
-                      </div>
-                      <p className="muted">How well did you recall it?</p>
-                      <div className="rating-buttons">
-                        {(
-                          [
-                            [1, 'Again'],
-                            [2, 'Hard'],
-                            [3, 'Good'],
-                            [4, 'Easy'],
-                          ] as const
-                        ).map(([rating, label]) => (
-                          <button key={rating} onClick={() => void rateReview(rating)}>
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </section>
-              ) : (
-                <div className="empty-state">
-                  <div className="empty-icon">✓</div>
-                  <h2>All caught up</h2>
-                  <p>Add an entry to review, or come back when another one is due.</p>
-                  <button className="button secondary" onClick={() => setPage('library')}>
-                    Browse library
-                  </button>
-                </div>
-              )}
-            </>
-          )}
           {page === 'settings' && (
             <>
               <div className="page-heading">
@@ -1160,8 +1059,9 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                   <h2>Browser capture</h2>
                   <p>
                     Click the extension icon in Chrome or Edge, type English or Chinese and press
-                    Enter to look it up. For selected text, press Alt + L to explain it or Alt +
-                    Shift + L to save to Revisit without AI. On Mac, use Option for Alt.
+                    Enter to look it up. Choose Translate for a single translation. For selected
+                    text, press Alt + L to explain it or Alt + Shift + L to save to Revisit without
+                    AI. On Mac, use Option for Alt.
                   </p>
                   <a
                     className="button secondary"
@@ -1181,8 +1081,8 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                   </code>
                   <p className="helper">
                     Use your selected AI provider. The service must be open and unlocked in the same
-                    browser profile. Capture can open a background service tab. Typed queries go
-                    to your provider without page context. Selected text may include a short
+                    browser profile. Capture can open a background service tab. Typed queries go to
+                    your provider without page context. Selected text may include a short
                     surrounding passage.
                   </p>
                 </section>
@@ -1249,6 +1149,7 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                     Keep an independent backup. Browser storage can be cleared by the device.
                   </p>
                 </section>
+                <PronunciationSettings />
                 <WidgetSettings />
                 <WidgetSettings search />
               </div>
@@ -1299,8 +1200,8 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                   {!localPreview &&
                     'Your private server stores your entries, review history and saved reading context. '}
                   This browser keeps an unencrypted local copy for offline edits. Use a trusted
-                  device and a screen lock. Only new AI lookups and explanations use the selected AI
-                  provider.
+                  device and a screen lock. AI lookups, explanations and translations use your
+                  selected provider.
                 </p>
               </section>
             </>
@@ -1308,15 +1209,7 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
         </div>
       </main>
       <nav className="mobile-nav" aria-label="Mobile navigation">
-        {(
-          [
-            ['lookup', '✦', 'Home'],
-            ['library', '▤', 'Library'],
-            ['revisit', '↺', 'Revisit'],
-            ['review', '◷', 'Review'],
-            ['settings', '⚙', 'Settings'],
-          ] as const
-        ).map(([name, icon, label]) => (
+        {navigation.map(([name, icon, label]) => (
           <button
             key={name}
             className={page === name ? 'active' : ''}

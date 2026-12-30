@@ -31,8 +31,6 @@ function phone() {
     version: '17.5',
     timers: [],
     action: null,
-    query: {},
-    runURL: 'scriptable:///run/MyLexicon',
     spoken: [],
     alerts: [],
     requests: [],
@@ -100,7 +98,7 @@ function phone() {
       }
       await runInNewContext('(async () => {' + source + '\n})()', {
         config: { runsInApp: inApp, widgetFamily: inApp ? null : device.family },
-        args: { widgetAction: device.action, queryParameters: device.query },
+        args: { widgetAction: device.action },
         Device: { systemVersion: () => device.version },
         Timer: {
           schedule(ms, repeats, callback) {
@@ -108,7 +106,6 @@ function phone() {
             callback()
           },
         },
-        URLScheme: { forRunningScript: () => device.runURL },
         SFSymbol: { named: (image) => ({ image }) },
         Size: class {},
         Speech:
@@ -180,7 +177,6 @@ it.each([
     const d = phone()
     d.family = family
     d.entries = [{ ...second, ...ipa }, first]
-    if (family === 'medium') d.runURL = 'scriptable:///run?scriptName=My%20Lexicon'
     await d.run(true)
     const { speakers, widget, links } = await d.run()
     expect(speakers).toHaveLength(1)
@@ -188,10 +184,7 @@ it.each([
     expect(widget.url).toMatch(/#entry=Yg$/)
     expect(speakers[0].stack.url).toBeUndefined()
     expect(speakers[0].stack.action.id).toBe('pronounce:' + second.cursor)
-    const link = new URL(links.find((item) => item.text === 'Play in app ↗').url)
-    expect(link.searchParams.get('pronounce')).toBe(second.cursor)
-    expect(link.href).not.toContain(second.text)
-    expect(link.href).not.toContain(token)
+    expect(links).toEqual([])
     const cache = d.cache
     d.status = 0
     d.action = speakers[0].stack.action
@@ -203,11 +196,9 @@ it.each([
     expect(d.timers).toEqual([{ ms: 1500, repeats: false }])
     expect(d.spoken).toEqual([second.text])
     expect(d.cache).toBe(cache)
-    d.action = null
-    d.query = Object.fromEntries(link.searchParams)
     d.now += hour
-    const playback = await d.run(true)
-    expect(playback.widget).toBeUndefined()
+    const replay = await d.run()
+    expect(replay.widget.url).toBe(widget.url)
     expect(d.spoken).toEqual([second.text, second.text])
     expect(d.requests).toHaveLength(1)
     expect(d.cache).toBe(cache)
@@ -216,20 +207,19 @@ it.each([
 )
 
 it.each([{ version: '16.6' }, { noButtons: true }, { noSpeech: true }])(
-  'keeps direct speaker links on unsupported widgets %o',
+  'omits the speaker and app links on unsupported widgets %o',
   async (options) => {
     const d = Object.assign(phone(), options)
     d.entries = [second]
     await d.run(true)
     const { speakers, links } = await d.run()
-    expect(speakers[0].stack.url).toBe(d.runURL + '?pronounce=' + second.cursor)
-    expect(speakers[0].stack.action).toBeUndefined()
+    expect(speakers).toHaveLength(0)
     expect(links).toEqual([])
     expect(d.spoken).toEqual([])
   },
 )
 
-it('supports plain buttons and leaves a usable fallback after widget speech fails', async () => {
+it('reports playback failure in place and lets the user retry without launching an app', async () => {
   const d = phone()
   d.noStackActions = true
   d.entries = [second, first]
@@ -239,13 +229,14 @@ it('supports plain buttons and leaves a usable fallback after widget speech fail
   d.action = buttons[1]
   d.speechError = true
   const failed = await d.run()
-  expect(failed.links).toEqual([{ text: 'Try in app ↗', url: links[0].url }])
+  expect(links).toEqual([])
+  expect(failed.links).toEqual([])
+  expect(failed.labels).toContain('Audio unavailable')
   expect(d.alerts).toHaveLength(1)
   expect(d.spoken).toEqual([])
   d.speechError = false
-  d.action = null
-  d.query = Object.fromEntries(new URL(failed.links[0].url).searchParams)
-  await d.run(true)
+  const retry = await d.run()
+  expect(retry.labels).not.toContain('Audio unavailable')
   expect(d.spoken).toEqual([second.text])
   expect(d.requests).toHaveLength(1)
 })
@@ -278,47 +269,26 @@ it('does not advance, fetch, show dialogs or speak for stale or unpaired actions
   expect(d.requests).toHaveLength(1)
 })
 
-it('rejects arbitrary input, stale links, phrases, bonus sentences and expired words', async () => {
+it('ignores arbitrary action text, phrases and bonus sentences without opening dialogs', async () => {
   const d = phone()
   d.entries = [second, { ...first, pronunciation: '/phrase/' }, sentence]
   await d.run(true)
-  d.query = { pronounce: 'arbitrary text' }
-  await d.run(true)
+  d.action = { id: 'pronounce:arbitrary text' }
+  await d.run()
   d.action = { id: 'next' }
   const bonus = await d.run()
   expect(bonus.labels).toContain(sentence.text)
   expect(bonus.speakers).toHaveLength(0)
-  d.query = { pronounce: second.cursor }
-  await d.run(true)
+  d.action = { id: 'pronounce:' + second.cursor }
+  await d.run()
+  d.action = { id: 'next' }
   const phrase = await d.run()
   expect(phrase.labels).toContain('/phrase/')
   expect(phrase.speakers).toHaveLength(0)
-  d.query = { pronounce: first.cursor }
-  await d.run(true)
-  d.action = null
-  d.cache = JSON.stringify({ ...JSON.parse(d.cache), index: 0 })
-  d.now += 24 * hour
-  d.query = { pronounce: second.cursor }
-  await d.run(true)
-  expect(d.cache).toBeNull()
+  d.action = { id: 'pronounce:' + first.cursor }
+  await d.run()
   expect(d.spoken).toEqual([])
-  expect(d.alerts.slice(1)).toEqual(Array(4).fill(expect.stringContaining('no longer current')))
-  expect(d.requests).toHaveLength(1)
-})
-
-it('handles failed playback and missing pairing without invoking setup', async () => {
-  const d = phone()
-  d.entries = [second]
-  await d.run(true)
-  d.query = { pronounce: second.cursor }
-  d.speechError = true
-  await d.run(true)
-  expect(d.alerts.at(-1)).toContain('Could not play')
-  d.speechError = false
-  d.secrets.clear()
-  await d.run(true)
-  expect(d.alerts.at(-1)).toContain('no longer current')
-  expect(d.spoken).toEqual([])
+  expect(d.alerts).toHaveLength(1)
   expect(d.requests).toHaveLength(1)
 })
 
@@ -477,7 +447,6 @@ it('renders pronunciation and examples on large only and preserves the right exa
     second.text,
     second.meaningZh,
     'WORD · Library',
-    'Play in app ↗',
     'Open entry ↗',
   ])
   d.family = 'large'

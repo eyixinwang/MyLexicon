@@ -45,12 +45,6 @@ export function EntryEditor({ entry, initialText = '', initialData, onSave, onCa
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!data.text.trim()) return setError('Add the English text first.')
-    if (
-      entry?.data.collection === 'revisit' &&
-      data.practiceEnabled &&
-      (!data.meaningZh.trim() || !/[a-z]/i.test(data.text))
-    )
-      return setError('Add the English expression and Chinese meaning before starting practice.')
     if (entry?.data.capture && data.meaningZh.trim() && !/[a-z]/i.test(data.text))
       return setError('Add an English expression for this translation.')
     const alternatives = (data.alternatives ?? [])
@@ -476,29 +470,6 @@ export function EntryEditor({ entry, initialText = '', initialData, onSave, onCa
           </div>
         ))}
       </div>
-      <button
-        type="button"
-        className="review-toggle"
-        aria-pressed={data.practiceEnabled}
-        onClick={() =>
-          setData((current) => ({
-            ...current,
-            practiceEnabled: !current.practiceEnabled,
-            collection:
-              entry?.data.collection === 'revisit'
-                ? current.practiceEnabled
-                  ? 'revisit'
-                  : 'library'
-                : current.collection,
-          }))
-        }
-      >
-        <span aria-hidden="true">{data.practiceEnabled ? '✓' : '+'}</span>{' '}
-        {data.practiceEnabled ? 'Added to review' : 'Add to review'}
-      </button>
-      {entry?.data.collection === 'revisit' && data.practiceEnabled && (
-        <p className="helper">Saving will move this expression to Library and add it to review.</p>
-      )}
       {error && (
         <p className="message error" role="alert">
           {error}

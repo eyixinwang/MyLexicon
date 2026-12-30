@@ -156,7 +156,7 @@ export function AccountGate({
         </div>
         <span className="eyebrow">MYLEXICON</span>
         <h1>Your private library</h1>
-        <p>Sign in with your Google account to open your words, reading list and review history.</p>
+        <p>Sign in with your Google account to open your library and reading list.</p>
         {error && (
           <p className="message error" role="alert">
             {error}

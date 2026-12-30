@@ -235,22 +235,30 @@ export function aiRoutes(plan: Plan, limit: ReturnType<typeof limits>) {
       case '/api/ai/disconnect':
         return plan.disconnect()
       case '/api/ai/models':
-      case '/api/ai/lookup': {
+      case '/api/ai/lookup':
+      case '/api/ai/translate': {
         limit('ai', 30)
         if (activeAI >= 3) throw new RequestError(429, 'Wait for a previous lookup to finish.')
         const controller = new AbortController()
         res.once('close', () => controller.abort())
-        const stream = path === '/api/ai/lookup' && req.headers.accept === 'text/event-stream'
-        const preview = (value: LookupPreview) => {
+        const action = path.endsWith('models')
+          ? 'models'
+          : path.endsWith('translate')
+            ? 'translate'
+            : 'lookup'
+        const stream = action !== 'models' && req.headers.accept === 'text/event-stream'
+        const preview = (value: LookupPreview | string) => {
           if (controller.signal.aborted) return
-          res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
-          res.setHeader('Cache-Control', 'private, no-store, no-transform')
+          if (!res.headersSent) {
+            res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+            res.setHeader('Cache-Control', 'private, no-store, no-transform')
+          }
           res.write('event: preview\ndata: ' + JSON.stringify(value) + '\n\n')
         }
         activeAI++
         try {
           const result = await plan.request(
-            path.endsWith('models') ? 'models' : 'lookup',
+            action,
             body,
             controller.signal,
             stream ? preview : undefined,
@@ -263,7 +271,13 @@ export function aiRoutes(plan: Plan, limit: ReturnType<typeof limits>) {
           const failure =
             error instanceof PlanError
               ? { error: error.message, status: error.status, disconnected: error.status === 401 }
-              : { error: 'Lookup interrupted. Nothing was saved.', status: 502 }
+              : {
+                  error:
+                    action === 'translate'
+                      ? 'Translation interrupted.'
+                      : 'Lookup interrupted. Nothing was saved.',
+                  status: 502,
+                }
           res.end('event: failure\ndata: ' + JSON.stringify(failure) + '\n\n')
         } finally {
           activeAI--

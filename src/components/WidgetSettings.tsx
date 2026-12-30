@@ -86,7 +86,6 @@ function GlancePreview() {
       </div>
       <div>
         <span>{collection}</span>
-        {ipa && <span>Play in app ↗</span>}
         Open entry ↗
       </div>
     </div>
@@ -193,16 +192,13 @@ export function WidgetSettings({ search = false }: { search?: boolean }) {
           <h2>iPhone widget</h2>
           <p>
             Rotate English and Chinese together from Library and Revisit about every 30 minutes.
-            Your review schedule stays unchanged.
           </p>
           <GlancePreview />
           <p>
             Try Next to preview a word, phrase or sentence. Medium and large widgets show saved word
             forms when available. The large widget also shows pronunciation, usage and an example
-            when available. On supported iPhones, tap the speaker to try listening from the Home
-            Screen. If you hear nothing, tap <strong>Play in app ↗</strong> to hear the word in
-            Scriptable. On older widgets the speaker opens Scriptable directly. Tap the card for
-            separate UK and US voices.
+            when available. Tap the speaker to hear a word on the Home Screen. It appears only when
+            Scriptable supports in-place playback. Tap the card for separate UK and US voices.
           </p>
         </>
       )}

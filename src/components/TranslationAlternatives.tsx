@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { CopyText } from './CopyText'
 import type { TranslationAlternative } from '../domain/model'
 import { versionTextKey } from '../domain/sentenceVersions'
 
@@ -6,36 +6,6 @@ const mediumLabels = {
   spoken: '口语',
   written: '书面',
   both: '口语 / 书面',
-}
-
-function CopyChoice({ text, position }: { text: string; position: number }) {
-  const [status, setStatus] = useState('')
-  useEffect(() => {
-    if (!status) return
-    const timer = setTimeout(() => setStatus(''), 2500)
-    return () => clearTimeout(timer)
-  }, [status])
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text)
-      setStatus('Copied')
-    } catch {
-      setStatus('Select and copy manually')
-    }
-  }
-
-  return (
-    <button
-      type="button"
-      className="text-button"
-      onClick={copy}
-      aria-label={status || `Copy English choice ${position}`}
-      aria-live="polite"
-    >
-      {status || 'Copy'}
-    </button>
-  )
 }
 
 export function TranslationAlternatives({
@@ -61,7 +31,7 @@ export function TranslationAlternatives({
                 {option.domainZh && <strong>{option.domainZh}</strong>}
                 <span>{mediumLabels[option.medium]}</span>
               </div>
-              <CopyChoice text={option.en} position={index + 1} />
+              <CopyText text={option.en} label={`Copy English choice ${index + 1}`} />
             </div>
             <strong className="alternative-english" lang="en">
               {option.en}

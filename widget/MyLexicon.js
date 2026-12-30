@@ -178,7 +178,7 @@ function displayedEntry(state) {
 
 const playPrefix = 'pronounce:'
 
-async function playWord(cursor, inWidget) {
+async function playWord(cursor) {
   // Only read the current card. Playback must never rotate or download a batch.
   const state = Keychain.contains(key) && loadCache(Date.now())
   const entry = displayedEntry(state)
@@ -189,7 +189,7 @@ async function playWord(cursor, inWidget) {
       const speech = Speech.speak(entry.text.trim())
       // Scriptable's void API can return before the word finishes. Give the
       // extension a short playback window before handing the widget back to iOS.
-      if (inWidget && speech === undefined) {
+      if (speech === undefined) {
         await new Promise((resolve) => Timer.schedule(1500, false, resolve))
       } else {
         await speech
@@ -198,25 +198,14 @@ async function playWord(cursor, inWidget) {
       failed = true
     }
   }
-  if (inWidget) {
-    const unavailable = { message: 'Refresh Glance in Scriptable to load your words.' }
-    Script.setWidget(render(state || unavailable, failed))
-  } else if (!current || failed) {
-    const alert = new Alert()
-    alert.title = 'MyLexicon Glance'
-    alert.message = failed
-      ? 'Could not play this word. Tap the card to try the voices in MyLexicon.'
-      : 'This card is no longer current. Refresh Glance and tap the speaker again.'
-    alert.addAction('OK')
-    await alert.presentAlert()
-  }
+  const unavailable = { message: 'Refresh Glance in Scriptable to load your words.' }
+  Script.setWidget(render(state || unavailable, failed))
 }
 
 function render(state, speechFailed = false) {
   const widget = new ListWidget()
   const entry = displayedEntry(state)
   const forms = entry && entry.kind === 'word' && entry.wordForms
-  let playInApp
   const large = config.runsInApp || config.widgetFamily === 'large'
   const color = (light, dark) => Color.dynamic(new Color(light), new Color(dark))
   const ink = color('#183E34', '#F7F2E5')
@@ -234,35 +223,26 @@ function render(state, speechFailed = false) {
     text.minimumScaleFactor = 0.75
   }
   function wordLine(value, font, tint, lines, audio) {
-    if (!audio || entry.kind !== 'word' || (!large && config.widgetFamily !== 'medium')) {
+    if (!audio || entry.kind !== 'word' || !canPlayHere) {
       return label(widget, value, font, tint, lines)
     }
     const row = widget.addStack()
     row.centerAlignContent()
     label(row, value, font, tint, lines)
     row.addSpacer(5)
-    const run = URLScheme.forRunningScript()
-    const url = run + (run.includes('?') ? '&' : '?') + 'pronounce=' + entry.cursor
-    const canPlayHere =
-      !config.runsInApp &&
-      interactive &&
-      typeof Speech !== 'undefined' &&
-      typeof Speech.speak === 'function'
-    if (canPlayHere) playInApp = url
     const action = { id: playPrefix + entry.cursor }
-    if (canPlayHere && typeof row.setAction !== 'function') {
+    if (typeof row.setAction !== 'function') {
       row.addButton('🔊', action)
       return
     }
     const speaker = row.addStack()
-    speaker.setPadding(4, 7, 4, 7)
+    speaker.setPadding(5, 10, 5, 10)
     speaker.backgroundColor = color('#EAF0E8', '#254139')
     speaker.cornerRadius = 12
     const icon = speaker.addImage(SFSymbol.named('speaker.wave.2.fill').image)
     icon.imageSize = new Size(17, 16)
     icon.tintColor = ink
-    if (canPlayHere) speaker.setAction('Pronounce word', action)
-    else speaker.url = url
+    speaker.setAction('Pronounce word', action)
   }
   function largeCard(entry) {
     const sentence = entry.kind === 'sentence'
@@ -337,6 +317,11 @@ function render(state, speechFailed = false) {
     typeof title.addButton === 'function' &&
     (large || config.widgetFamily === 'medium') &&
     parseInt(Device.systemVersion(), 10) >= 17
+  const canPlayHere =
+    !config.runsInApp &&
+    interactive &&
+    typeof Speech !== 'undefined' &&
+    typeof Speech.speak === 'function'
   if (interactive && state.entries) title.addButton(entry ? '↻ Next' : 'Refresh', { id: 'next' })
   widget.addSpacer()
   if (entry) {
@@ -363,16 +348,8 @@ function render(state, speechFailed = false) {
       muted,
     )
     footer.addSpacer()
-    // Speech may fail silently in a widget. Keep the app link independently tappable.
-    if (playInApp) {
-      const fallback = footer.addStack()
-      fallback.url = playInApp
-      label(
-        fallback,
-        speechFailed ? 'Try in app ↗' : 'Play in app ↗',
-        Font.semiboldSystemFont(large ? 13 : 11),
-        speechFailed ? accent : ink,
-      )
+    if (speechFailed) {
+      label(footer, 'Audio unavailable', Font.semiboldSystemFont(large ? 12 : 10), accent)
       footer.addSpacer()
     }
     label(footer, 'Open entry ↗', Font.semiboldSystemFont(large ? 13 : 11), ink)
@@ -391,13 +368,7 @@ function render(state, speechFailed = false) {
 
 const actionId = args.widgetAction && args.widgetAction.id
 if (!config.runsInApp && typeof actionId === 'string' && actionId.startsWith(playPrefix)) {
-  await playWord(actionId.slice(playPrefix.length), true)
-} else if (
-  config.runsInApp &&
-  args.queryParameters &&
-  args.queryParameters.pronounce !== undefined
-) {
-  await playWord(args.queryParameters.pronounce, false)
+  await playWord(actionId.slice(playPrefix.length))
 } else {
   const next = actionId === 'next'
   const state = next

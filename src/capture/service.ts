@@ -8,15 +8,23 @@ import {
   type EntryView,
 } from '../domain/model'
 import { isEntryData } from '../domain/validation'
-import { parseCaptureRequest, type CaptureInput } from './protocol'
+import { parseCaptureRequest, type CaptureInput, type CapturePreview } from './protocol'
 import { enrichCapture, findCapture, rawCapture } from './entries'
 import type { LookupPreview } from '../ai/chatgpt/preview'
+import { savedVoice } from '../audio/pronunciation'
+
+// Voice identifiers are browser preferences, never part of a saved entry.
+const voicePreferences = () => ({
+  'en-GB': savedVoice('en-GB'),
+  'en-US': savedVoice('en-US'),
+})
 
 export type CaptureMutation = (operations: Operation[]) => EntryOperation | undefined
 interface Dependencies {
   state: () => { ready: boolean; locked: boolean; deviceId: string }
   aiReady?: () => Promise<boolean>
   operations: () => Promise<Operation[]>
+  translate: (text: string, signal: AbortSignal, show: (text: string) => void) => Promise<string>
   generate: (
     input: CaptureInput,
     signal: AbortSignal,
@@ -96,7 +104,7 @@ export function createCaptureService(deps: Dependencies) {
   }
   async function handle(
     raw: unknown,
-    onPreview?: (value: LookupPreview) => void,
+    onPreview?: (value: CapturePreview) => void,
   ): Promise<unknown> {
     const request = parseCaptureRequest(raw)
     if (request.action === 'ping') {
@@ -105,6 +113,7 @@ export function createCaptureService(deps: Dependencies) {
         ready: ready && !!deviceId,
         locked,
         version: 2,
+        canTranslate: true,
         aiReady: !locked && ready && !!(await deps.aiReady?.()),
       }
     }
@@ -121,13 +130,27 @@ export function createCaptureService(deps: Dependencies) {
     for (const [token, preview] of previews)
       if (preview.expiresAt <= Date.now() && !preview.saving) previews.delete(token)
     if (request.action === 'quick') return quick(request.input, request.requestId)
-    if (request.action === 'explain') {
+    if (request.action === 'explain' || request.action === 'translate') {
       if (requests.size >= 3 || requests.has(request.requestId))
-        throw new Error('Another explanation is running. Wait or close it first.')
+        throw new Error('Another request is running. Wait or close it first.')
       const controller = new AbortController()
       requests.set(request.requestId, controller)
       const timeout = setTimeout(() => controller.abort(), 65000)
       try {
+        if (request.action === 'translate') {
+          // Send the first words immediately, then limit cross-tab messages for long passages.
+          let nextUpdate = 0
+          const translation = await deps.translate(request.text, controller.signal, (text) => {
+            const now = performance.now()
+            if (now < nextUpdate || controller.signal.aborted || disposed || deps.state().locked)
+              return
+            nextUpdate = now + 60
+            onPreview?.({ translation: text })
+          })
+          controller.signal.throwIfAborted()
+          available()
+          return { translation }
+        }
         const existing = findCapture(deriveLibrary(await deps.operations()), request.input)
         available()
         controller.signal.throwIfAborted()
@@ -160,7 +183,14 @@ export function createCaptureService(deps: Dependencies) {
         previews.set(token, { data, expiresAt: Date.now() + 30 * 60_000, saved, original })
         // Keep personal annotations and provider metadata inside the service tab.
         const visible = { ...data, source: undefined, tags: [], notes: existing ? '' : data.notes }
-        return { token, data: visible, saved, reused, updating: !!original }
+        return {
+          token,
+          data: visible,
+          saved,
+          reused,
+          updating: !!original,
+          voices: voicePreferences(),
+        }
       } finally {
         clearTimeout(timeout)
         requests.delete(request.requestId)
@@ -170,6 +200,7 @@ export function createCaptureService(deps: Dependencies) {
     const preview = previews.get(request.token)
     if (!preview)
       throw new Error('This preview expired. Check Revisit or look up the selection again.')
+    if (request.action === 'voices') return voicePreferences()
     if (request.action === 'undo') {
       const undo = preview.undo
       if (!undo || !preview.saved) throw new Error('Undo is unavailable.')

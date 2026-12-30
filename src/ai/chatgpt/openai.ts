@@ -9,6 +9,7 @@ import {
   parseGeneratedEntry,
   type ReadingContext,
 } from '../entry'
+import { completeTranslation, translationInstructions } from '../translate'
 import { previewReader, type LookupPreview } from './preview'
 
 const issuer = 'https://auth.openai.com'
@@ -216,7 +217,51 @@ export async function generatePlanEntry(
       format: { type: 'json_schema', name: 'lexicon_entry', strict: true, schema: spec.schema },
     },
   })
-  const incomplete = new PlanError('ChatGPT did not return a complete entry. Nothing was saved.')
+  const text = await readPlanText(
+    response,
+    preview,
+    'ChatGPT did not return a complete entry. Nothing was saved.',
+  )
+  try {
+    // Keep the existing OpenAI provenance identifier compatible with existing backups.
+    const entry = parseGeneratedEntry(
+      JSON.parse(text),
+      query,
+      new Date().toISOString(),
+      model,
+      'chatgpt',
+    )
+    if (entry.source) entry.source = { ...entry.source, provider: 'openai', plan: 'chatgpt' }
+    return readingEntry(entry, query, reading)
+  } catch {
+    throw new PlanError('ChatGPT returned an invalid entry. Nothing was saved.')
+  }
+}
+
+export async function generatePlanTranslation(
+  access: string,
+  query: string,
+  model: string,
+  signal: AbortSignal,
+  onDelta?: (delta: string) => void,
+) {
+  const response = await send(access, signal, {
+    model,
+    store: false,
+    stream: true,
+    instructions: translationInstructions(query),
+    input: [{ role: 'user', content: query.trim() }],
+  })
+  const text = await readPlanText(response, onDelta, 'ChatGPT did not finish the translation.')
+  return completeTranslation(text)
+}
+
+async function readPlanText(
+  response: Response,
+  preview: ((delta: string) => void) | undefined,
+  message: string,
+) {
+  const incomplete = new PlanError(message)
   if (!response.body) throw incomplete
   const reader = response.body
     .pipeThrough(new TextDecoderStream())
@@ -246,20 +291,7 @@ export async function generatePlanEntry(
         typeof parts[0].text !== 'string'
       )
         throw incomplete
-      try {
-        // Keep the existing OpenAI provenance identifier compatible with existing backups.
-        const entry = parseGeneratedEntry(
-          JSON.parse(parts[0].text),
-          query,
-          new Date().toISOString(),
-          model,
-          'chatgpt',
-        )
-        if (entry.source) entry.source = { ...entry.source, provider: 'openai', plan: 'chatgpt' }
-        return readingEntry(entry, query, reading)
-      } catch {
-        throw new PlanError('ChatGPT returned an invalid entry. Nothing was saved.')
-      }
+      return parts[0].text as string
     }
   } finally {
     await reader.cancel().catch(() => undefined)

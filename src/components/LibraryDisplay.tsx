@@ -114,7 +114,6 @@ export function LibraryCompactEntry({
         <span className="library-item-copy">
           <span className="library-item-meta">
             <span className="type-label">{data.kind}</span>
-            {data.practiceEnabled && <span className="library-item-practice">In review</span>}
           </span>
           <span className="library-item-title" lang={chineseFirst ? 'zh' : 'en'}>
             {title}

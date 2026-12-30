@@ -10,7 +10,7 @@ interface Props {
   allEntries: EntryView[]
   onEdit: (entry: EntryView) => void
   onDelete: (entry: EntryView) => void
-  onFinish: (entry: EntryView, practice: boolean) => Promise<void>
+  onFinish: (entry: EntryView) => Promise<void>
   renderDetails: (entry: EntryView) => ReactNode
   renderDraft: (data: EntryData) => ReactNode
   explain: (
@@ -134,10 +134,10 @@ export function Revisit(props: Props) {
     (e) => stage === 'All' || needsExplanation(e.data) === (stage === 'Captured'),
   )
   const pending = matches.filter((e) => needsExplanation(e.data)).length
-  async function finish(entry: EntryView, practice: boolean) {
+  async function finish(entry: EntryView) {
     setBusy(entry.id)
     try {
-      await onFinish(entry, practice)
+      await onFinish(entry)
     } finally {
       setBusy(undefined)
     }
@@ -236,22 +236,13 @@ export function Revisit(props: Props) {
                 )}
                 <div className="button-row">
                   {!raw && (
-                    <>
-                      <button
-                        className="button primary"
-                        disabled={!!busy}
-                        onClick={() => void finish(entry, true)}
-                      >
-                        {busy === entry.id ? 'Saving…' : 'Start practice'}
-                      </button>
-                      <button
-                        className="button secondary"
-                        disabled={!!busy}
-                        onClick={() => void finish(entry, false)}
-                      >
-                        Move to Library
-                      </button>
-                    </>
+                    <button
+                      className="button primary"
+                      disabled={!!busy}
+                      onClick={() => void finish(entry)}
+                    >
+                      {busy === entry.id ? 'Saving…' : 'Move to Library'}
+                    </button>
                   )}
                   <button className="text-button" disabled={!!busy} onClick={() => onEdit(entry)}>
                     {raw ? 'Edit manually' : 'Edit'}
