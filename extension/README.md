@@ -1,6 +1,8 @@
-# MyLexicon Capture 0.6
+# MyLexicon Capture 0.7.0
 
 Click the toolbar icon, type or paste English or Chinese, then press **Enter** or click **Look up · 查询**. Use **Shift+Enter** for a new line. Results appear below the input. Choose **快速收藏** to save typed text to Revisit without AI.
+
+Choose **Translate · 翻译** in the popup or **快速翻译** in the side panel for one translation you can copy. To translate highlighted text directly, right-click it and choose **Translate only · 快速翻译**. This opens the side panel and sends only the selection to your chosen AI provider. The result streams in and stays out of your library. Update the web app and reload its tab to enable translation.
 
 When reading, select a word, phrase or sentence and use either shortcut.
 
@@ -19,7 +21,8 @@ When reading, select a word, phrase or sentence and use either shortcut.
 ## Read and collect
 
 - If text is already selected on a supported page, clicking the toolbar icon fills the box and explains it immediately. Type to replace it. Even when the browser blocks page access, you can still use the box. The selection’s right-click menu also offers Quick Save and **Open in side panel**. Highlighting text alone does nothing.
-- Use **展开解释** for usage, examples and alternatives when available. UK and US playback uses matching local voices on the device. A streamed preview can appear before the complete answer. Choose **加入 Revisit** to save a complete explanation, or **保存释义** to fill a previous Quick Save. Escape and clicking outside the floating card dismiss it.
+- The toolbar popup, side panel and selection card use the UK and US voices from **MyLexicon → Settings → Pronunciation** in this browser profile. Each tap checks the connected tab for changes. If the tab is unavailable, the reader keeps the last choices for that lookup. If a voice is missing, Capture tries another local voice with the same accent.
+- Use **展开解释** for usage, examples and alternatives when available. A streamed preview can appear before the complete answer. Choose **加入 Revisit** to save a complete explanation, or **保存释义** to fill a previous Quick Save. Escape and clicking outside the floating card dismiss it.
 - **Quick Save** adds the selection immediately. Use **撤销** while the confirmation is visible. Undo expires after 30 seconds at most and refuses to overwrite newer changes. **先收藏** switches a lookup to Quick Save. A running lookup may already have used AI.
 - When a PDF viewer or embedded document prevents selection access, right-click the pinned extension icon, choose **Open in side panel** and paste text. Some viewers also supply selected text through the context menu. Pasted or edited text has no automatic source link. The extension does not extract PDF files or perform OCR.
 

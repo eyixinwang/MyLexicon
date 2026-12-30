@@ -59,7 +59,12 @@ async function choose(service, action) {
     const usable = results
       .filter((t) => t?.ready && !t.locked)
       .sort((a, b) => (b.version ?? 1) - (a.version ?? 1))
-    const best = (action === 'explain' && usable.find((t) => t.aiReady)) || usable[0]
+    const compatible = action === 'translate' ? usable.filter((t) => t.canTranslate) : usable
+    const best =
+      (['explain', 'translate'].includes(action) && compatible.find((t) => t.aiReady)) ||
+      compatible[0]
+    if (usable.length && !compatible.length)
+      throw new Error('请更新并刷新 MyLexicon 页面以使用快速翻译。')
     if (best) return best
     if (results.every((t) => t?.locked)) throw new Error('请先打开 MyLexicon 并登录。')
     await pause(200)
@@ -77,8 +82,8 @@ async function requestService(request, reader) {
   }
   const key = request.token ? 'preview:' + request.token : undefined
   const live = { reader }
-  const explain = request.action === 'explain'
-  if (explain) pending.set(request.requestId, live)
+  const streaming = ['explain', 'translate'].includes(request.action)
+  if (streaming) pending.set(request.requestId, live)
   try {
     const service = (live.service = await configuredService())
     let route
@@ -96,7 +101,11 @@ async function requestService(request, reader) {
     if (live.cancelled) throw new Error('Cancelled')
     if (request.action === 'quick' && route.version !== 2)
       throw new Error('请更新并刷新 MyLexicon 以使用快速收藏。')
-    if (explain && route.version !== 2 && /\p{Script=Han}/u.test(request.input?.text || ''))
+    if (
+      request.action === 'explain' &&
+      route.version !== 2 &&
+      /\p{Script=Han}/u.test(request.input?.text || '')
+    )
       throw new Error('请更新并刷新 MyLexicon 以使用中译英。')
     live.tabId = route.tabId
     const response = await relay(route.tabId, request)
@@ -111,14 +120,14 @@ async function requestService(request, reader) {
       const record = {
         tabId: route.tabId,
         service,
-        expires: Date.now() + (explain ? 1800000 : 30000),
+        expires: Date.now() + (request.action === 'explain' ? 1800000 : 30000),
       }
       await chrome.storage.session.set({ ['preview:' + result.token]: record })
     }
     if (request.action === 'discard') await chrome.storage.session.remove(key)
     return result
   } finally {
-    if (explain) pending.delete(request.requestId)
+    if (streaming) pending.delete(request.requestId)
   }
 }
 
@@ -138,7 +147,7 @@ async function showSelection(tab, text = '', frameId = 0, quick = false) {
 
 // Browser PDF viewers may expose selectionText through their menu but deny injection.
 // Hand the selection to the extension's own panel, or allow manual paste there.
-async function showPanel(tab, text = '', quick = false, frameId) {
+async function showPanel(tab, text = '', quick = false, frameId, translate = false) {
   if (!tab?.id || !chrome.sidePanel?.open) return chrome.runtime.openOptionsPage()
   const windowId = tab.windowId
   const url = /^https?:/i.test(tab.url || '') ? tab.url : ''
@@ -166,7 +175,7 @@ async function showPanel(tab, text = '', quick = false, frameId) {
       /* Restricted viewers only supply the menu selection. */
     }
   }
-  const message = { windowId, action: 'panel-input', input, quick }
+  const message = { windowId, action: 'panel-input', input, quick, translate }
   panels.set(windowId, message)
   setTimeout(() => {
     if (panels.get(windowId) === message) panels.delete(windowId)
@@ -177,6 +186,7 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     for (const [id, title] of [
       ['explain-selection', 'Explain / Translate · 中英释义'],
+      ['translate-selection', 'Translate only · 快速翻译'],
       ['quick-save', 'Quick Save · 收藏到 Revisit'],
       ['panel', 'Open in side panel · 侧栏阅读'],
     ])
@@ -189,7 +199,9 @@ chrome.runtime.onInstalled.addListener(() => {
 })
 const failed = () => chrome.runtime.openOptionsPage()
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === 'panel')
+  if (info.menuItemId === 'translate-selection')
+    void showPanel(tab, info.selectionText, false, undefined, true).catch(failed)
+  else if (info.menuItemId === 'panel')
     void showPanel(tab, info.selectionText, false, info.frameId ?? 0).catch(failed)
   else
     void showSelection(

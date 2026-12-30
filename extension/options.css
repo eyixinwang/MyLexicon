@@ -116,17 +116,16 @@ button {
   outline: 2px solid #36795e;
   outline-offset: 1px;
 }
+.lookup-actions {
+  flex-wrap: wrap;
+}
 .lookup-actions button {
+  flex: 1 0 auto;
   font-size: 13px;
-  padding: 10px 12px;
+  padding: 10px 8px;
 }
 .lookup-actions span {
   margin-left: 4px;
-}
-.lookup-actions small {
-  color: #546b5d;
-  font-size: 11px;
-  margin-left: auto;
 }
 .popup #reader:not(:empty) {
   margin-top: 14px;

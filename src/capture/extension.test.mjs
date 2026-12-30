@@ -130,6 +130,41 @@ describe('extension routing and permissions', () => {
     })
     expect(f.session['preview:typed-preview'].tabId).toBe(10)
   })
+  it('routes translation to an updated tab and streams to the popup without issuing a save token', async () => {
+    const f = worker()
+    const { runtime, tabs } = f.chrome
+    const sender = { id: runtime.id, url: runtime.getURL('popup.html') }
+    const request = { action: 'translate', requestId: 'plain', text: '请稍候。' }
+    expect(await f.request(request, sender)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('更新'),
+    })
+    tabs.sendMessage.mockImplementation(async (id, message) => {
+      if (message.request.action === 'ping')
+        return {
+          ok: true,
+          result: { ready: true, version: 2, canTranslate: id === 11, aiReady: true },
+        }
+      expect(id).toBe(11)
+      expect(message.request).toEqual(request)
+      runtime.onMessage.listeners[0](
+        { action: 'capture-preview', requestId: 'plain', preview: { translation: 'Please' } },
+        { id: runtime.id, tab: { id }, url: DEFAULT_SERVICE },
+        () => {},
+      )
+      return { ok: true, result: { translation: 'Please wait.' } }
+    })
+    expect(await f.request(request, sender)).toEqual({
+      ok: true,
+      result: { translation: 'Please wait.' },
+    })
+    expect(runtime.sendMessage).toHaveBeenCalledWith({
+      channel: 'mylexicon-preview',
+      requestId: 'plain',
+      preview: { translation: 'Please' },
+    })
+    expect(f.session).toEqual({})
+  })
   it('accepts only the intended service origin/path and local development', () => {
     expect(serviceAddress(DEFAULT_SERVICE)).toBe(DEFAULT_SERVICE)
     expect(serviceAddress('http://127.0.0.1:5174/')).toBe('http://127.0.0.1:5174/')

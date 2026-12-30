@@ -4,7 +4,7 @@
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (sender.id !== chrome.runtime.id || message?.channel !== 'mylexicon-service') return
     const id = crypto.randomUUID()
-    const timeoutMs = message.request?.action === 'ping' ? 500 : 75000
+    const timeoutMs = ['ping', 'voices'].includes(message.request?.action) ? 500 : 75000
     let timer
     function finish(value) {
       clearTimeout(timer)
@@ -20,7 +20,7 @@
       )
         return
       if (event.data.preview) {
-        if (message.request.action === 'explain')
+        if (['explain', 'translate'].includes(message.request.action))
           void chrome.runtime
             .sendMessage({
               action: 'capture-preview',

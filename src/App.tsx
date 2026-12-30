@@ -5,6 +5,7 @@ import { AISettings } from './components/AISettings'
 import { WidgetSettings } from './components/WidgetSettings'
 import { TranslationAlternatives } from './components/TranslationAlternatives'
 import { EntryPronunciation } from './components/EntryPronunciation'
+import { PronunciationSettings } from './components/PronunciationSettings'
 import { WordForms } from './components/WordForms'
 import { EntryVersions } from './components/EntryVersions'
 import { LibraryUsageFilter } from './components/LibraryUsageFilter'
@@ -52,7 +53,7 @@ import { localAI, localPreview, post, type Account } from './data/api'
 import { syncLibrary } from './data/sync'
 import { linkedEntryId, linkedSearchId } from './data/entryLink'
 import { AccountGate } from './components/AccountGate'
-import { canConnect, connectionHint, lookupAI } from './ai/providerClient'
+import { canConnect, connectionHint, lookupAI, translateAI } from './ai/providerClient'
 import { initialProfile, sourceLabel } from './ai/providerConfig'
 import { checkSharedConnection, chatGPTStatus } from './ai/chatgpt/client'
 import type { LookupPreview } from './ai/chatgpt/preview'
@@ -63,11 +64,7 @@ import { Revisit } from './components/Revisit'
 type Page = 'lookup' | 'library' | 'revisit' | 'review' | 'settings'
 type EditorState = { entry?: EntryView; initialText?: string } | null
 
-async function explainReading(
-  input: { text: string; context: string },
-  signal: AbortSignal,
-  onPreview?: (value: LookupPreview) => void,
-) {
+async function readingProfile(signal: AbortSignal) {
   const profile = await readAIProfile()
   if (!navigator.onLine) throw new Error('You’re offline. Save the selection and explain it later.')
   if (
@@ -79,6 +76,15 @@ async function explainReading(
     await checkSharedConnection(signal)
   if (!canConnect(profile)) throw new Error(connectionHint(profile))
   signal.throwIfAborted()
+  return profile
+}
+
+async function explainReading(
+  input: { text: string; context: string },
+  signal: AbortSignal,
+  onPreview?: (value: LookupPreview) => void,
+) {
+  const profile = await readingProfile(signal)
   return lookupAI(input.text, profile, signal, { context: input.context }, onPreview)
 }
 
@@ -442,6 +448,8 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
       },
       operations: getOperations,
       generate: explainReading,
+      translate: async (text, signal, show) =>
+        translateAI(text, await readingProfile(signal), signal, show),
       commit: commitCapture,
       changed: () => captureChanged.current(),
     })
@@ -1160,8 +1168,9 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                   <h2>Browser capture</h2>
                   <p>
                     Click the extension icon in Chrome or Edge, type English or Chinese and press
-                    Enter to look it up. For selected text, press Alt + L to explain it or Alt +
-                    Shift + L to save to Revisit without AI. On Mac, use Option for Alt.
+                    Enter to look it up. Choose Translate for a single translation. For selected
+                    text, press Alt + L to explain it or Alt + Shift + L to save to Revisit without
+                    AI. On Mac, use Option for Alt.
                   </p>
                   <a
                     className="button secondary"
@@ -1181,8 +1190,8 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                   </code>
                   <p className="helper">
                     Use your selected AI provider. The service must be open and unlocked in the same
-                    browser profile. Capture can open a background service tab. Typed queries go
-                    to your provider without page context. Selected text may include a short
+                    browser profile. Capture can open a background service tab. Typed queries go to
+                    your provider without page context. Selected text may include a short
                     surrounding passage.
                   </p>
                 </section>
@@ -1249,6 +1258,7 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                     Keep an independent backup. Browser storage can be cleared by the device.
                   </p>
                 </section>
+                <PronunciationSettings />
                 <WidgetSettings />
                 <WidgetSettings search />
               </div>
@@ -1299,8 +1309,8 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
                   {!localPreview &&
                     'Your private server stores your entries, review history and saved reading context. '}
                   This browser keeps an unencrypted local copy for offline edits. Use a trusted
-                  device and a screen lock. Only new AI lookups and explanations use the selected AI
-                  provider.
+                  device and a screen lock. AI lookups, explanations and translations use your
+                  selected provider.
                 </p>
               </section>
             </>

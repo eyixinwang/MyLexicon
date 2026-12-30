@@ -29,7 +29,8 @@ async function take() {
   field.setCustomValidity('')
   input = item.input
   field.value = input.text
-  if (input.text) globalThis.__myLexiconCapture.show(input, item.quick)
+  if (item.translate && input.text) globalThis.__myLexiconCapture.translate(input.text)
+  else if (input.text) globalThis.__myLexiconCapture.show(input, item.quick)
   else {
     globalThis.__myLexiconCapture.close()
     field.focus()
@@ -66,13 +67,16 @@ field.addEventListener('input', () => {
   input = blank
   globalThis.__myLexiconCapture.close()
 })
-function run(quick) {
+function run(action) {
   const text = field.value.trim()
   field.setCustomValidity(/[a-z\p{Script=Han}]/iu.test(text) ? '' : '请输入英文或中文。')
-  if (field.reportValidity()) globalThis.__myLexiconCapture.show({ ...input, text }, quick)
+  if (!field.reportValidity()) return
+  if (action === 'translate') globalThis.__myLexiconCapture.translate(text)
+  else globalThis.__myLexiconCapture.show({ ...input, text }, action === 'quick')
 }
 form.onsubmit = (event) => {
   event.preventDefault()
-  run(false)
+  run('explain')
 }
-document.querySelector('#collect').onclick = () => run(true)
+document.querySelector('#translate').onclick = () => run('translate')
+document.querySelector('#collect').onclick = () => run('quick')

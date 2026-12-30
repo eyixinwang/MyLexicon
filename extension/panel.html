@@ -18,8 +18,11 @@
           placeholder="可粘贴 PDF 中的文字…"
           required
         ></textarea>
-        <button>中英释义</button>
-        <button id="collect" type="button" class="secondary">快速收藏</button>
+        <div class="lookup-actions">
+          <button>中英释义</button>
+          <button id="translate" type="button" class="secondary">快速翻译</button>
+          <button id="collect" type="button" class="secondary">快速收藏</button>
+        </div>
       </form>
       <div id="reader"></div>
       <p class="hint">从网页右键菜单选择「侧栏阅读」，或粘贴文字。快速收藏不会请求 AI。</p>

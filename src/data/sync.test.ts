@@ -70,6 +70,9 @@ it('serializes concurrent Quick Saves and syncs a single capture with both encou
     operations: laptop.getOperations,
     commit: laptop.commitCapture,
     changed: async () => {},
+    translate: async () => {
+      throw new Error('unexpected translation')
+    },
     generate: async () => {
       throw new Error('unexpected provider call')
     },

@@ -7,7 +7,9 @@ import {
   type FormEvent,
   type ReactNode,
 } from 'react'
-import { canConnect, connectionHint, lookupAI } from '../ai/providerClient'
+import { CopyText } from './CopyText'
+import { translationTarget } from '../ai/translate'
+import { canConnect, connectionHint, lookupAI, translateAI } from '../ai/providerClient'
 import {
   chatGPTStatus,
   checkSharedConnection,
@@ -97,6 +99,7 @@ export function AIQuery({
   }>()
   const [draft, setDraft] = useState<EntryData>()
   const [comparison, setComparison] = useState(false)
+  const [translation, setTranslation] = useState<string>()
   const [preview, setPreview] = useState<LookupPreview>()
   const [editing, setEditing] = useState(false)
   const controller = useRef<AbortController | null>(null)
@@ -111,11 +114,12 @@ export function AIQuery({
   }, [widgetQuery, enabled])
   useEffect(() => () => controller.current?.abort(), [])
 
-  async function run(text: string, mode: LookupMode = 'saved-first') {
+  async function run(text: string, mode: LookupMode | 'translate' = 'saved-first') {
     if (busyRef.current || !enabled) return
     busyRef.current = true
     setBusy(true)
     setError('')
+    setTranslation(mode === 'translate' ? '' : undefined)
     setComparison(mode === 'compare')
     if (mode !== 'compare') setResult(undefined)
     setDraft(undefined)
@@ -123,28 +127,39 @@ export function AIQuery({
     const abort = new AbortController()
     controller.current = abort
     let timeout: ReturnType<typeof setTimeout> | undefined
+    async function prepareAI() {
+      if (abort.signal.aborted) throw new Error('Query cancelled. Nothing was saved.')
+      if (
+        profile.provider === 'chatgpt' &&
+        plan.enabled &&
+        !canConnect(profile) &&
+        needsDesktopSignIn() &&
+        navigator.onLine
+      )
+        await checkSharedConnection(abort.signal)
+      if (!canConnect(profile)) throw new Error(connectionHint(profile))
+      if (!navigator.onLine)
+        throw new Error('You’re offline. Reconnect to use AI. Saved entries are still available.')
+      timeout = setTimeout(() => abort.abort(), 65000)
+    }
     try {
+      if (mode === 'translate') {
+        setStage('Translating…')
+        await prepareAI()
+        const output = await translateAI(text, profile, abort.signal, (value) => {
+          if (!abort.signal.aborted) setTranslation(value)
+        })
+        abort.signal.throwIfAborted()
+        setTranslation(output)
+        return
+      }
       setStage('Searching your lexicon…')
       const resolved = await resolveQuery(
         text,
         await getLibrary(),
         async () => {
-          if (abort.signal.aborted) throw new Error('Query cancelled. Nothing was saved.')
-          if (
-            profile.provider === 'chatgpt' &&
-            plan.enabled &&
-            !canConnect(profile) &&
-            needsDesktopSignIn() &&
-            navigator.onLine
-          )
-            await checkSharedConnection(abort.signal)
-          if (!canConnect(profile)) throw new Error(connectionHint(profile))
-          if (!navigator.onLine)
-            throw new Error(
-              'You’re offline. Saved entries are available; reconnect to ask AI for something new.',
-            )
+          await prepareAI()
           setStage('Asking ' + providers[profile.provider].label + '…')
-          timeout = setTimeout(() => abort.abort(), 65000)
           const data = await lookupAI(text, profile, abort.signal, undefined, (value) => {
             if (!abort.signal.aborted) setPreview(value)
           })
@@ -162,9 +177,12 @@ export function AIQuery({
       setDraft(resolved.data)
     } catch (reason) {
       setShowForm(true)
+      setTranslation(undefined)
       setError(
         abort.signal.aborted
-          ? 'Lookup stopped. Nothing was saved.'
+          ? mode === 'translate'
+            ? 'Translation stopped.'
+            : 'Lookup stopped. Nothing was saved.'
           : reason instanceof Error
             ? reason.message
             : 'Could not complete your query. Please try again.',
@@ -221,6 +239,7 @@ export function AIQuery({
     if (query.trim()) void run(query.trim())
   }
 
+  const translating = busy && translation !== undefined
   const compact = !showForm && (busy || !!draft || !!result)
   const formTargets =
     draft?.wordForms?.length && result
@@ -256,6 +275,7 @@ export function AIQuery({
                 disabled={busy}
                 onChange={(event) => {
                   onQueryChange(event.target.value)
+                  setTranslation(undefined)
                   setResult(undefined)
                   setError('')
                 }}
@@ -267,14 +287,29 @@ export function AIQuery({
                 }}
                 placeholder="A word, a phrase, a sentence… or “我想礼貌地说我需要更多时间”"
               />
-              <button className="button primary" disabled={busy || !query.trim() || !enabled}>
-                {busy ? 'Looking up…' : 'Look up'} <span aria-hidden="true">↗</span>
-              </button>
+              <div className="query-actions">
+                <button
+                  type="submit"
+                  className="button primary"
+                  disabled={busy || !query.trim() || !enabled}
+                >
+                  {busy && !translating ? 'Looking up…' : 'Look up'}{' '}
+                  <span aria-hidden="true">↗</span>
+                </button>
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={busy || !query.trim() || !enabled}
+                  onClick={() => void run(query.trim(), 'translate')}
+                >
+                  Translate
+                </button>
+              </div>
             </div>
           </form>
           <div className="query-tools">
             <p className="helper">
-              Saved entries first. Review new answers, then save or edit them.
+              Look up checks saved entries first. Translate sends your text directly to AI.
             </p>
             <button
               className="text-button"
@@ -315,6 +350,12 @@ export function AIQuery({
               Cancel
             </button>
           )}
+        </div>
+      )}
+      {translation && (
+        <div className="lookup-preview translation-output" aria-busy={translating}>
+          <div lang={translationTarget(query) === 'English' ? 'en' : 'zh-Hans'}>{translation}</div>
+          {!translating && <CopyText text={translation} label="Copy translation" />}
         </div>
       )}
       {preview && (
