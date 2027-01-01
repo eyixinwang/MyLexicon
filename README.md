@@ -224,6 +224,8 @@ The service refreshes on demand and atomically replaces the encrypted record. A 
 
 ## Browser capture
 
+For faster extension responses, open **Settings → AI provider → Extension model** in MyLexicon. Choose a lightweight model from your connected provider. The next extension lookup or translation uses that choice. Home and Revisit keep using **AI model**. Choose **Same as app** to follow the main model again. This browser remembers each provider’s choice separately.
+
 Download MyLexicon Capture from Settings after deploying the matching app. Click the extension icon, type or paste English or Chinese and press **Enter** to look it up in the popup. Use **Shift+Enter** for a new line. If text is already selected on a supported page, the popup explains it immediately.
 
 In the same browser profile, select a word, phrase or sentence and press **Alt+L** for a Chinese explanation or English translation. Use **Alt+Shift+L** for Quick Save to Revisit without calling AI. On macOS, use Option for Alt. Version 0.1 used the second shortcut for explanations. Check your assignments after updating.

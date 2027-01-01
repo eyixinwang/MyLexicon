@@ -39,6 +39,7 @@ import {
   commitCapture,
   getDeviceId,
   readAIProfile,
+  readExtensionProfile,
   getLastSyncedAt,
   getOperations,
   getPendingOperations,
@@ -67,8 +68,8 @@ const navigation = [
 type Page = (typeof navigation)[number][0]
 type EditorState = { entry?: EntryView; initialText?: string } | null
 
-async function readingProfile(signal: AbortSignal) {
-  const profile = await readAIProfile()
+async function readingProfile(signal: AbortSignal, source: 'app' | 'extension') {
+  const profile = await (source === 'extension' ? readExtensionProfile() : readAIProfile())
   if (!navigator.onLine) throw new Error('You’re offline. Save the selection and explain it later.')
   if (
     !localPreview &&
@@ -86,8 +87,9 @@ async function explainReading(
   input: { text: string; context: string },
   signal: AbortSignal,
   onPreview?: (value: LookupPreview) => void,
+  source: 'app' | 'extension' = 'app',
 ) {
-  const profile = await readingProfile(signal)
+  const profile = await readingProfile(signal, source)
   return lookupAI(input.text, profile, signal, { context: input.context }, onPreview)
 }
 
@@ -435,13 +437,13 @@ function Workspace({ account, logout }: { account: Account; logout: () => Promis
     const service = createCaptureService({
       state: () => ({ ...captureState.current, locked: Date.now() >= captureState.current.until }),
       aiReady: async () => {
-        const profile = await readAIProfile()
+        const profile = await readExtensionProfile()
         return !!profile.model && canConnect(profile)
       },
       operations: getOperations,
-      generate: explainReading,
+      generate: (input, signal, preview) => explainReading(input, signal, preview, 'extension'),
       translate: async (text, signal, show) =>
-        translateAI(text, await readingProfile(signal), signal, show),
+        translateAI(text, await readingProfile(signal, 'extension'), signal, show),
       commit: commitCapture,
       changed: () => captureChanged.current(),
     })

@@ -61,6 +61,62 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('remembers an extension model per provider and follows the app again after reset', async () => {
+  const data = await device()
+  await data.saveAIModel('chatgpt', 'main')
+  expect((await data.readExtensionProfile()).model).toBe('main')
+  await data.saveExtensionModel('chatgpt', 'small')
+  await data.saveAIModel('chatgpt', 'new-main')
+  expect((await data.readAIProfile()).model).toBe('new-main')
+  expect((await data.readExtensionProfile()).model).toBe('small')
+
+  await data.readAIProfile('deepseek')
+  await data.saveAIKey('deepseek', 'tab-only')
+  expect((await data.readExtensionProfile()).model).toBe('')
+  await data.saveExtensionModel('deepseek', 'fast')
+  expect(await data.readExtensionProfile()).toMatchObject({ model: 'fast', key: 'tab-only' })
+  data.forgetKeys()
+  expect(await data.readExtensionProfile()).toMatchObject({ model: 'fast', key: '' })
+
+  await data.readAIProfile('chatgpt')
+  vi.resetModules()
+  const reloaded = await import('./storage')
+  expect(await reloaded.readExtensionProfile()).toMatchObject({
+    provider: 'chatgpt',
+    model: 'small',
+  })
+  await reloaded.saveExtensionModel('chatgpt', '')
+  expect((await reloaded.readExtensionProfile()).model).toBe('new-main')
+  expect(await reloaded.getOperations()).toEqual([])
+})
+
+it('sends the chosen extension model for lookups and translations while the app uses its own model', async () => {
+  const data = await device()
+  await data.readAIProfile('deepseek')
+  await data.saveAIKey('deepseek', 'test')
+  await data.saveAIModel('deepseek', 'main')
+  await data.saveExtensionModel('deepseek', 'light')
+  const { lookupAI, translateAI } = await import('../ai/providerClient')
+  const models: string[] = []
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    models.push(body.model)
+    const content = body.response_format
+      ? JSON.stringify({ ...emptyEntry(), text: 'hello', meaningZh: '你好' })
+      : '你好'
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content } }] })
+  })
+  const signal = new AbortController().signal
+  const extension = await data.readExtensionProfile()
+  const app = await data.readAIProfile()
+  const answer = await lookupAI('hello', extension, signal, { context: 'Hello there.' })
+  expect(answer.source?.model).toBe('light')
+  await translateAI('hello', extension, signal, vi.fn())
+  await lookupAI('hello', app, signal, { context: 'Hello there.' })
+  await translateAI('hello', app, signal, vi.fn())
+  expect(models).toEqual(['light', 'light', 'main', 'main'])
+})
+
 it('serializes concurrent Quick Saves and syncs a single capture with both encounters', async () => {
   server()
   const laptop = await device()

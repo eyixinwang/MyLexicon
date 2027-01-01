@@ -204,6 +204,7 @@ export function forgetKeys() {
   keys.clear()
 }
 const modelSlot = (provider: Provider) => provider + 'Model'
+const extensionSlot = (provider: Provider) => provider + 'ExtensionModel'
 
 // Model preferences persist locally. Optional API keys exist only in this tab.
 export async function readAIProfile(select?: Provider): Promise<AIProfile> {
@@ -212,12 +213,16 @@ export async function readAIProfile(select?: Provider): Promise<AIProfile> {
   const stored = select ?? (await tx.store.get('aiProvider'))
   const provider = isProvider(stored) ? stored : 'chatgpt'
   const key = keys.get(provider)
-  const model = await tx.store.get(modelSlot(provider))
+  const [model, extensionModel] = await Promise.all([
+    tx.store.get(modelSlot(provider)),
+    tx.store.get(extensionSlot(provider)),
+  ])
   await tx.done
   return {
     provider,
     key: key ?? '',
     model: model ?? '',
+    extensionModel: extensionModel ?? '',
   }
 }
 
@@ -228,4 +233,16 @@ export async function saveAIKey(provider: Provider, key: string) {
 }
 export async function saveAIModel(provider: Provider, model: string) {
   await (await db()).put('meta', model, modelSlot(provider))
+}
+
+export async function saveExtensionModel(provider: Provider, name: string) {
+  const store = await db()
+  if (name) await store.put('meta', name, extensionSlot(provider))
+  else await store.delete('meta', extensionSlot(provider))
+}
+
+// A background service tab may have been opened before the user changed Settings.
+export async function readExtensionProfile(): Promise<AIProfile> {
+  const profile = await readAIProfile()
+  return { ...profile, model: profile.extensionModel || profile.model }
 }

@@ -3,7 +3,7 @@ import { chatGPTSession, subscribeChatGPT } from '../ai/chatgpt/client'
 import { ChatGPTConnection } from './ChatGPTConnection'
 import { providers, unsupportedKey, type AIProfile, type Provider } from '../ai/providerConfig'
 import { canConnect, loadModels } from '../ai/providerClient'
-import { readAIProfile, saveAIKey, saveAIModel } from '../data/storage'
+import { readAIProfile, saveAIKey, saveAIModel, saveExtensionModel } from '../data/storage'
 
 export function AISettings({
   profile,
@@ -20,7 +20,7 @@ export function AISettings({
   const [error, setError] = useState('')
   const [catalogError, setCatalogError] = useState('')
   const [message, setMessage] = useState('')
-  const { provider, key, model } = profile
+  const { provider, key, model, extensionModel = '' } = profile
   const plan = provider === 'chatgpt'
   const session = useSyncExternalStore(subscribeChatGPT, chatGPTSession)
   const config = providers[provider]
@@ -142,33 +142,71 @@ export function AISettings({
         )}
         {(!plan || connected) && (
           <div className="ai-model-picker">
-            <label className="field">
-              AI model
-              <select
-                value={model}
-                disabled={loading || !models.some((m) => m.selectable)}
-                onChange={(e) => {
-                  const name = e.target.value
-                  void update(async () => {
-                    await saveAIModel(provider, name)
-                    onChange({ ...profile, model: name })
-                    setMessage('Model saved on this device.')
-                  })
-                }}
-              >
-                {!models.some((m) => m.name === model) && (
-                  <option value={model} disabled>
-                    {model || 'Choose a model'}
-                  </option>
-                )}
-                {models.map((m) => (
-                  <option key={m.name} value={m.name} disabled={!m.selectable}>
-                    {plan && m.description ? m.description : m.name}
-                    {m.selectable ? '' : ' · Unsupported for lookup'}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {(['model', 'extensionModel'] as const).map((field) => {
+              const extension = field === 'extensionModel'
+              const value = extension ? extensionModel : model
+              const listed = models.some((m) => m.name === value && m.selectable)
+              return (
+                <div key={field}>
+                  <label className="field">
+                    {extension ? 'Extension model' : 'AI model'}
+                    <select
+                      value={value}
+                      disabled={
+                        loading || (!models.some((m) => m.selectable) && !(extension && value))
+                      }
+                      onChange={(e) => {
+                        const name = e.target.value
+                        void update(async () => {
+                          if (extension) await saveExtensionModel(provider, name)
+                          else await saveAIModel(provider, name)
+                          onChange({ ...profile, [field]: name })
+                          setMessage(
+                            extension
+                              ? 'Extension model saved in this browser.'
+                              : 'Model saved on this device.',
+                          )
+                        })
+                      }}
+                    >
+                      {extension ? (
+                        <option value="">Same as app{model ? ' · ' + model : ''}</option>
+                      ) : (
+                        !value && (
+                          <option value="" disabled>
+                            Choose a model
+                          </option>
+                        )
+                      )}
+                      {value && !models.some((m) => m.name === value) && (
+                        <option value={value} disabled>
+                          {value}
+                        </option>
+                      )}
+                      {models.map((m) => (
+                        <option key={m.name} value={m.name} disabled={!m.selectable}>
+                          {plan && m.description ? m.description : m.name}
+                          {m.selectable ? '' : ' · Unsupported for lookup'}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {extension && (
+                    <p className="helper">
+                      Choose a lightweight model for faster extension lookups and translations. Home
+                      and Revisit use the AI model above.
+                    </p>
+                  )}
+                  {value && models.length > 0 && !listed && (
+                    <p className="helper">
+                      {extension
+                        ? 'Choose an available extension model or Same as app.'
+                        : 'Choose an available model for this provider.'}
+                    </p>
+                  )}
+                </div>
+              )
+            })}
             <div className="ai-model-actions">
               <span role="status">
                 {loading
@@ -189,11 +227,6 @@ export function AISettings({
                 Refresh models
               </button>
             </div>
-            {model &&
-              models.length > 0 &&
-              !models.some((m) => m.name === model && m.selectable) && (
-                <p className="helper">Choose an available model for this provider.</p>
-              )}
             {!plan && models.find((m) => m.name === model)?.description && (
               <p className="helper">{models.find((m) => m.name === model)?.description}</p>
             )}

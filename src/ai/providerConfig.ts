@@ -25,6 +25,7 @@ export interface AIProfile {
   provider: Provider
   key: string
   model: string
+  extensionModel?: string
 }
 export const initialProfile: AIProfile = {
   provider: 'chatgpt',

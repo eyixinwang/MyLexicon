@@ -799,9 +799,18 @@ p {
   font-weight: 650;
 }
 .ai-model-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
   border-top: 1px solid #eaede6;
   margin-top: 20px;
   padding-top: 18px;
+}
+.ai-model-picker select {
+  min-width: 0;
+}
+.ai-model-picker .helper {
+  margin-top: 6px;
 }
 .ai-model-actions {
   display: flex;

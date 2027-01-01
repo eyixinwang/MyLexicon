@@ -18,6 +18,10 @@ When reading, select a word, phrase or sentence and use either shortcut.
 3. Sign in to MyLexicon in the same browser profile. The extension can open a background tab. For DeepSeek, keep the tab with the key open. To use ChatGPT, connect it in MyLexicon and choose a model. Quick Save works without a provider.
 4. Check the assigned shortcuts in **Extension options**. Version 0.1 used Alt+Shift+L to explain. The browser may retain a previous binding or leave a conflicting command unassigned. Adjust both in `chrome://extensions/shortcuts` or the equivalent page in your browser.
 
+## Extension model
+
+In MyLexicon, open **Settings → AI provider → Extension model**. Pick a lightweight model for extension lookups and translations or keep **Same as app**. This setting applies to new AI requests from the popup, side panel, keyboard shortcuts and context menus in this browser. Saved explanations and Quick Save still work without an AI request.
+
 ## Read and collect
 
 - If text is already selected on a supported page, clicking the toolbar icon fills the box and explains it immediately. Type to replace it. Even when the browser blocks page access, you can still use the box. The selection’s right-click menu also offers Quick Save and **Open in side panel**. Highlighting text alone does nothing.
